@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.93";
+    public const string Version = "0.2.94";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -158,6 +158,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 
     private void Update()
     {
+        ThermalScene.Tick();
         BrnvgLink.Ensure();
         bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)
             || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);   // (Ctrl + ← →: the rails' lights)
@@ -1834,7 +1835,7 @@ internal static class EnvgFusion
         {
             _glassLoggedMax = _worldGlassDrawn;
             _glassLogs++;
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: " + hidden + " decal(s) in view left out of its render, " + _worldGlassDrawn + " window glass part(s) in view drawn solid");
+            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: " + hidden + " decal(s) in view left out of its render, " + _worldGlassDrawn + " window glass draw(s) in view (merged blocks, single panes, broken pieces)");
         }
         if (!_loggedLensGrass && _lensGrassDraws > 0)
         {
