@@ -74,8 +74,7 @@ internal static class ThermalScene
     private static readonly Dictionary<EFT.Interactive.WindowBreaker, Part> _byBreaker = new Dictionary<EFT.Interactive.WindowBreaker, Part>();
     private static bool _blocksDirty;
     private static float _buildAfter;
-    private static double _readMs;
-    private static int _merged, _notRead, _moving, _whyLogs, _wasBroken;
+    private static int _merged, _notRead;
 
     private static long BlockOf(Vector3 at) => ((long)Mathf.FloorToInt(at.x / BlockSize) * 1000003L) + Mathf.FloorToInt(at.z / BlockSize);
 
@@ -86,7 +85,6 @@ internal static class ThermalScene
         public Vector3[]? Vertices;
         public int[]? Indices;   // the whole index buffer (read back), or null where the mesh gives them per sub-mesh
         public bool Ok;
-        public string Why = "";
     }
     private static readonly Dictionary<Mesh, MeshData> _meshData = new Dictionary<Mesh, MeshData>();
 
@@ -102,14 +100,12 @@ internal static class ThermalScene
             {
                 data.Vertices = mesh.vertices;
                 data.Ok = data.Vertices != null && data.Vertices.Length > 0;
-                data.Why = "readable, " + (data.Vertices?.Length ?? 0) + " vertices";
                 return data;
             }
             int stream = mesh.GetVertexAttributeStream(VertexAttribute.Position);
             int offset = mesh.GetVertexAttributeOffset(VertexAttribute.Position);
             VertexAttributeFormat format = mesh.GetVertexAttributeFormat(VertexAttribute.Position);
             int dimension = mesh.GetVertexAttributeDimension(VertexAttribute.Position);
-            data.Why = "position stream " + stream + " offset " + offset + " " + format + " x" + dimension;
             if (stream < 0 || dimension < 3 || (format != VertexAttributeFormat.Float32 && format != VertexAttributeFormat.Float16))
                 return data;
             using (GraphicsBuffer vb = mesh.GetVertexBuffer(stream))
@@ -147,10 +143,9 @@ internal static class ThermalScene
             }
             data.Ok = true;
         }
-        catch (System.Exception e)
+        catch (System.Exception)
         {
             data.Ok = false;
-            data.Why += "; threw " + e.GetType().Name + ": " + e.Message;
         }
         return data;
     }
@@ -162,18 +157,14 @@ internal static class ThermalScene
     }
 
     // one pane's triangles in the world, or null where they cannot be had or do not lie where its renderer does
-    private static string _why = "";
     private static Vector3[]? TrianglesOf(Mesh mesh, int sub, Matrix4x4 toWorld, Bounds where)
     {
         MeshData data = Read(mesh);
-        _why = "mesh not read (" + data.Why + ")";
         if (!data.Ok || data.Vertices == null)
             return null;
         SubMeshDescriptor d = mesh.GetSubMesh(sub);
-        _why = "sub-mesh " + d.topology + " " + d.indexCount + " indices";
         if (d.topology != MeshTopology.Triangles || d.indexCount < 3)
             return null;
-        _why = "indices out of range (" + data.Why + ")";
         Vector3[] vertices = data.Vertices;
         var triangles = new Vector3[d.indexCount - d.indexCount % 3];
         int[] indices;
@@ -209,10 +200,7 @@ internal static class ThermalScene
         const float slack = 0.1f;
         Vector3 lo = where.min, hi = where.max;
         if (min.x < lo.x - slack || min.y < lo.y - slack || min.z < lo.z - slack || max.x > hi.x + slack || max.y > hi.y + slack || max.z > hi.z + slack)
-        {
-            _why = "read " + min.ToString("F2") + ".." + max.ToString("F2") + " but the renderer is at " + lo.ToString("F2") + ".." + hi.ToString("F2") + " (" + data.Why + ")";
             return null;
-        }
         return triangles;
     }
 
@@ -289,7 +277,6 @@ internal static class ThermalScene
         if (!_blocksDirty)
             return;
         _blocksDirty = false;
-        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         int built = 0;
         for (int k = _blockList.Count - 1; k >= 0; k--)
         {
@@ -299,7 +286,9 @@ internal static class ThermalScene
             Build(block);
             built++;
         }
-        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        // (said once for a level as it has loaded: more than a few blocks made at once; not at every window broken)
+        if (built < 8)
+            return;
         int live = 0, held = 0;
         foreach (Block block in _blockList)
         {
@@ -308,8 +297,8 @@ internal static class ThermalScene
             live++;
             held += block.Parts.Count;
         }
-        Note?.Invoke("thermal window glass: " + built + " block(s) made in " + ms.ToString("F1") + " ms; " + live + " blocks of " + BlockSize.ToString("F0") + " m hold " + held + " still panes, "
-            + _single.Count + " drawn on their own (they can move, or are switched off; " + _notRead + " could not be read), " + _broken.Count + " broken ones by their pieces (" + _wasBroken + " were broken as the level loaded); reading the panes took " + _readMs.ToString("F0") + " ms in all");
+        Note?.Invoke("thermal window glass: " + held + " still panes merged into " + live + " blocks of " + BlockSize.ToString("F0") + " m, " + _single.Count + " drawn on their own (they can move, or are switched off; "
+            + _notRead + " could not be read), " + _broken.Count + " broken ones by their pieces");
     }
 
     // once a frame (the plugin's Update): the blocks made once no scene has come in for a second
@@ -473,7 +462,6 @@ internal static class ThermalScene
         if (!scene.IsValid() || !scene.isLoaded)
             return;
         int decals = 0, glass = 0;
-        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             foreach (GameObject root in scene.GetRootGameObjects())
@@ -523,7 +511,6 @@ internal static class ThermalScene
                             {
                                 // (broken already as the level loaded: what is stuck in its frame)
                                 part.Triangles = still ? StuckTriangles(breaker!, where) : null;
-                                _wasBroken++;
                             }
                             else
                                 part.Triangles = still ? TrianglesOf(mesh, at, r.isPartOfStaticBatch ? Matrix4x4.identity : r.localToWorldMatrix, where) : null;
@@ -541,12 +528,7 @@ internal static class ThermalScene
                             else
                             {
                                 _single.Add(part);
-                                if (still) _notRead++; else _moving++;
-                                if (still && _whyLogs < 4)
-                                {
-                                    _whyLogs++;
-                                    Note?.Invoke("thermal window glass: " + r.name + " (mesh " + mesh.name + ", sub " + at + ") drawn on its own: " + _why);
-                                }
+                                if (still) _notRead++;
                             }
                         }
                     }
@@ -565,7 +547,6 @@ internal static class ThermalScene
         _found.Clear();
         _materials.Clear();
         _meshData.Clear();
-        _readMs += (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         if (_blocksDirty)
             _buildAfter = Time.unscaledTime + 1f;
         if (decals > 0 || glass > 0)
