@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.95";
+    public const string Version = "0.2.96";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -50,7 +50,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         // ---- what to use: a few settings ----
         // the thermal channel works on its own whenever the F-PANO is worn and flipped down; this is for testing only
         FromLens = Config.Bind(Advanced, "热像从物镜位置拍（真实画法）", true,
-            new ConfigDescription("开：热像由热像物镜位置的一台摄像机拍（物镜比眼睛高，近处的枪和瞄具挡住的地方偏下，瞄具倍率不放大热像）。关：热像取自眼睛这台摄像机的画面。", null, new ConfigurationManagerAttributes { IsAdvanced = true }));
+            new ConfigDescription("开（默认）：在热像物镜的位置另放一台摄像机拍热像（真实画法）。物镜比眼睛高，近处的枪和瞄具挡住的地方偏下，枪后面的景物也能看到，瞄具倍率不放大热像。代价是会掉帧：这台摄像机要把整个场景再画一遍（所有物体、灯光），相当于游戏每帧多画一个画面，场景里东西越多、显卡越吃紧，掉得越多。关：热像直接取自眼睛这台摄像机已经画好的画面，不多画，帧率更高；但近处的枪和手不会偏到物镜看到的位置，热像里的枪和夜视里的枪重合。", null, new ConfigurationManagerAttributes { IsAdvanced = true }));
         On = Config.Bind(Advanced, "调试：不戴 F-PANO 也开启", false,
             new ConfigDescription("测试用：打开后，不戴 F-PANO 也在全屏叠加热像。正常使用不用打开：戴上 F-PANO 并放下就会工作。", null, new ConfigurationManagerAttributes { IsAdvanced = true }));
         Show = Config.Bind(Section, "显示内容", ShowOutline,
