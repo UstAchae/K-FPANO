@@ -358,17 +358,13 @@ Shader "Justachae/FPANO/Outline"
     // a magnified scope's lens (its picture, the reticle's area): no thermal picture there; screen uv
     sampler2D _EnvgLensMask;
     float4 _EnvgLensMask_TexelSize;
-    float4 _EnvgLensMaskOn;
-    float _EnvgScopeGlass;   // 1: the scope lens shown as its glass (lens camera off), 0: cut out   // x: 1 when drawn this frame, yz: this frame's sub-pixel offset (uv)
+    float4 _EnvgLensMaskOn;   // x: 1 when drawn this frame, yz: this frame's sub-pixel offset (uv)
     float scopeLens(float2 uv)
     {
         if (_EnvgLensMaskOn.x < 0.5)
             return 0.0;
-        // (w 1: drawn by the lens camera, in the thermal picture's own uv)
-        float2 at = _EnvgLensMaskOn.w > 0.5 ? toChain(uv) : uv;
-        at += _EnvgLensMaskOn.yz;
-        if (_EnvgLensMaskOn.w < 0.5)
-            return saturate(tex2D(_EnvgLensMask, at).r);
+        // (drawn by the lens camera, in the thermal picture's own uv)
+        float2 at = toChain(uv) + _EnvgLensMaskOn.yz;
         // the sights' hole a mask pixel wider all round: its edge moves by up to one with the lens camera's sub-pixel
         // offset and is softened when read, which left a seam of thermal picture around it (user: "扣掉的区域周围漏缝")
         float2 t = _EnvgLensMask_TexelSize.xy;
@@ -1179,17 +1175,12 @@ Shader "Justachae/FPANO/Outline"
                 if (field <= 0.0)
                     return float4(0, 0, 0, 0);
                 float2 tuv = thermalUv(i.uv);
-                // a scope's lens: with the lens camera off (_EnvgScopeGlass 1) the glass itself, as a thermal camera at the
-                // eye sees it (long-wave light does not pass glass): one even disc at the air's temperature, its housing
-                // round it (the user's, 2026-12-06: not cut out to the tube's picture); with the lens camera, cut out
-                float lensHere = scopeLens(i.uv);
-                float glass = _EnvgScopeGlass > 0.5 ? lensHere : 0.0;
-                field *= beyondLens(tuv) * (1.0 - (_EnvgScopeGlass > 0.5 ? 0.0 : lensHere));
+                field *= beyondLens(tuv) * (1.0 - scopeLens(i.uv));
                 // the picture in two layers, as a thermal core's detail enhancement makes it: the base (the heat averaged
                 // over one surface only, so no halo crosses an edge), equalized over the display; the detail (the heat
                 // less its base: a face, the gear, the bark), added on top
-                float h = lerp(heatAt(tuv), _EnvgThermo.x * 0.01, glass);
-                float base = lerp(tex2D(_EnvgHeatView, tuv).a, _EnvgThermo.x * 0.01, glass);
+                float h = heatAt(tuv);
+                float base = tex2D(_EnvgHeatView, tuv).a;
                 float x = saturate((base - _EnvgHeRange.x) * _EnvgHeRange.y);
                 float v = tex2D(_EnvgHeLut, float2(x * (255.0 / 256.0) + 0.5 / 256.0, 0.5)).r;
                 v = saturate(v + clamp((h - base) * _EnvgHeRange.y * 2.5, -0.2, 0.2));

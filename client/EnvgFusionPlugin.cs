@@ -24,12 +24,12 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.98";
+    public const string Version = "0.2.99";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
     internal static ManualLogSource? Log;
-    internal static ConfigEntry<bool>? On, WhitePhosphor, FromLens;
+    internal static ConfigEntry<bool>? On, WhitePhosphor;
     internal static ConfigEntry<float>? GrassAmount, ThermalField, Latency, MinSpread, BodyHeat, ShapeNeedsHeat, Washout, LineWidth, Brightness, Amount, TubeBrightness, Softness, Glow, Smoothing, AirTemperature, I2Noise, HeatEdges, GeometryEdges, Declutter, LocalContrast;
     internal static ConfigEntry<float>? SensorResolution;
     internal static ConfigEntry<int>? RenderScale;
@@ -49,8 +49,6 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         Log = Logger;
         // ---- what to use: a few settings ----
         // the thermal channel works on its own whenever the F-PANO is worn and flipped down; this is for testing only
-        FromLens = Config.Bind(Advanced, "热像从物镜位置拍（真实画法）", true,
-            new ConfigDescription("开（默认）：在热像物镜的位置另放一台摄像机拍热像（真实画法）。物镜比眼睛高，近处的枪和瞄具挡住的地方偏下，枪后面的景物也能看到，瞄具倍率不放大热像。代价是会掉帧：这台摄像机要把整个场景再画一遍（所有物体、灯光），相当于游戏每帧多画一个画面，场景里东西越多、显卡越吃紧，掉得越多。关：热像直接取自眼睛这台摄像机已经画好的画面，不多画，帧率更高；但近处的枪和手不会偏到物镜看到的位置，热像里的枪和夜视里的枪重合。", null, new ConfigurationManagerAttributes { IsAdvanced = true }));
         On = Config.Bind(Advanced, "调试：不戴 F-PANO 也开启", false,
             new ConfigDescription("测试用：打开后，不戴 F-PANO 也在全屏叠加热像。正常使用不用打开：戴上 F-PANO 并放下就会工作。", null, new ConfigurationManagerAttributes { IsAdvanced = true }));
         Show = Config.Bind(Section, "显示内容", ShowOutline,
@@ -938,7 +936,7 @@ internal static class EnvgFusion
     {
         if (_main == null || !GrassMaskWanted)
             return;
-        Camera into = _lensCam != null && LensWanted ? _lensCam : _main;
+        Camera into = _lensCam != null ? _lensCam : _main;
         if (_grassMaskCb == null || _grassMaskCamera != into)
         {
             if (_grassMaskCb != null && _grassMaskCamera != null)
@@ -998,7 +996,7 @@ internal static class EnvgFusion
 
     // at the end of the recording (the main camera's pre-render): the mask down to the sensor's pixels; or, with no
     // grass this frame or no use for it, an empty mask
-    private static void FinishGrassMask(Vector2 jitter, bool lens)
+    private static void FinishGrassMask(Vector2 jitter)
     {
         if (GrassMask == null || Material == null)
             return;
@@ -1014,8 +1012,8 @@ internal static class EnvgFusion
             return;
         }
         _grassMaskCb.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
-        _grassMaskCb.SetGlobalVector(SrcCropId, lens ? new Vector4(0f, 0f, 1f, 1f) : Vector4.zero);
-        _grassMaskCb.SetGlobalVector(FootprintId, lens ? new Vector4(1f / GrassMask.width, 1f / GrassMask.height, 0f, 0f) : new Vector4(_crop.z / GrassMask.width, _crop.w / GrassMask.height, 0f, 0f));
+        _grassMaskCb.SetGlobalVector(SrcCropId, new Vector4(0f, 0f, 1f, 1f));
+        _grassMaskCb.SetGlobalVector(FootprintId, new Vector4(1f / GrassMask.width, 1f / GrassMask.height, 0f, 0f));
         _grassMaskCb.Blit(GrassScreenId, GrassMask, Material, 32);
         _grassMaskCb.SetGlobalVector(SrcCropId, Vector4.zero);
         _grassMaskCb.ReleaseTemporaryRT(GrassScreenId);
@@ -1119,8 +1117,6 @@ internal static class EnvgFusion
                     _shader = shader;
                 else if (shader.name == "Justachae/FPANO/WhitePhosphor")
                     _i2Shader = shader;
-                else if (shader.name == "Justachae/FPANO/LensMask" && shader.isSupported)
-                    _lensMaskMaterial = new Material(shader) { hideFlags = HideFlags.DontSave };
                 else if (shader.name == "Justachae/FPANO/BodyMask" && shader.isSupported)
                     _bodyMaterial = new Material(shader) { hideFlags = HideFlags.DontSave };
             }
@@ -1346,13 +1342,8 @@ internal static class EnvgFusion
         Ensure(ref LocalMoments, Mathf.Max(width * Oversample / 2, 16), Mathf.Max(height * Oversample / 2, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO local moments, half size");   // (wide and smooth: half the size)
 
         {
-            Matrix4x4 unjittered = main.nonJitteredProjectionMatrix;
-            Matrix4x4 drawn = main.projectionMatrix;
-            // the thermal lens's own camera (the real way), or the main camera's frame
-            Camera? lensCam = EnvgFusionPlugin.FromLens?.Value == true ? PlaceLens(main, unjittered, fineWidth, fineHeight, out drawn, out unjittered) : null;
-            if (lensCam == null)
-                _lensActive = false;
-            Camera source = lensCam != null ? lensCam : main;
+            // the thermal lens's own camera, the only way the thermal picture is drawn
+            Camera source = PlaceLens(main, main.nonJitteredProjectionMatrix, fineWidth, fineHeight, out Matrix4x4 drawn, out Matrix4x4 unjittered);
             Matrix4x4 worldToCam = source.worldToCameraMatrix;
             _camToWorld = worldToCam.inverse;
             // (the full field's slopes, the crop's rays through it: the lens camera's view is the crop of the same field)
@@ -1378,14 +1369,13 @@ internal static class EnvgFusion
             // the copies stay put
             Vector2 jitter = new Vector2(drawn.m02 - unjittered.m02, drawn.m12 - unjittered.m12) * -0.5f;
             CopyMain(source, main, picture, normals, depth, albedo, specular, jitter);
-            FinishGrassMask(jitter, lensCam != null);
+            FinishGrassMask(jitter);
             CheckGrassMask();
-            if (lensCam != null)
-                RenderLens(lensCam);
+            RenderLens(source);
             if (!_loggedMain)
             {
                 _loggedMain = true;
-                EnvgFusionPlugin.Log?.LogInfo("F-PANO scene data from " + (lensCam != null ? "the thermal lens's own camera" : "the main camera's own buffers") + " (" + source.actualRenderingPath + ", jitter " + jitter.x.ToString("F5") + ", " + jitter.y.ToString("F5") + ")");
+                EnvgFusionPlugin.Log?.LogInfo("F-PANO scene data from " + "the thermal lens's own camera" + " (" + source.actualRenderingPath + ", jitter " + jitter.x.ToString("F5") + ", " + jitter.y.ToString("F5") + ")");
             }
         }
 
@@ -1577,51 +1567,7 @@ internal static class EnvgFusion
 
     // The main camera's deferred buffers, lit picture and depth, copied (at the thermal processing's size) once its
     // opaque scene is drawn and before the transparent things.
-    // A magnified scope's lens (the game's own renderer of the scope's picture), as the eye sees it over the frame's
-    // depth, into a mask at the frame's size: the thermal picture is left out there (see the shader's scopeLens).
-    private static Material? _lensMaskMaterial;
-    private static RenderTexture? _lensMask;
-    private static readonly int LensMaskId = Shader.PropertyToID("_EnvgLensMask"), LensMaskOnId = Shader.PropertyToID("_EnvgLensMaskOn"), LensMaskTempId = Shader.PropertyToID("_EnvgLensMaskTemp"), ScopeGlassId = Shader.PropertyToID("_EnvgScopeGlass");
-    private static bool _loggedLensMask;
-    private static void DrawScopeLens(CommandBuffer cb, Camera main, Vector2 jitter, bool lensCamera, RenderTexture like)
-    {
-        Renderer? lens = null;
-        try { lens = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.CurrentOpticSight?.LensRenderer; } catch (System.Exception) { }
-        if (lens == null || _lensMaskMaterial == null || !lens.gameObject.activeInHierarchy)
-        {
-            Shader.SetGlobalVector(LensMaskOnId, Vector4.zero);
-            Shader.SetGlobalFloat(ScopeGlassId, 0f);
-            return;
-        }
-        // (into the thermal picture's own pixels, as the picture itself and the bodies are copied: drawn at the camera's
-        // target size over its depth, then through pass 25 with the frame's crop and sub-pixel offset. Drawn straight at
-        // the camera's pixel size it was off from the thermal picture with the lens camera off: the user's, 2026-12-06)
-        int w = Mathf.Max(like.width, 1), h = Mathf.Max(like.height, 1);
-        if (_lensMask == null || _lensMask.width != w || _lensMask.height != h)
-        {
-            if (_lensMask != null)
-            {
-                _lensMask.Release();
-                Object.Destroy(_lensMask);
-            }
-            _lensMask = new RenderTexture(w, h, 0, RenderTextureFormat.R8) { name = "Justachae F-PANO scope lens", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            _lensMask.Create();
-        }
-        cb.GetTemporaryRT(LensMaskTempId, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.R8);
-        cb.SetRenderTarget(LensMaskTempId, BuiltinRenderTextureType.CameraTarget);
-        cb.ClearRenderTarget(false, true, Color.clear);
-        cb.DrawRenderer(lens, _lensMaskMaterial, 0, 0);
-        cb.Blit(LensMaskTempId, _lensMask, Material, 25);
-        cb.ReleaseTemporaryRT(LensMaskTempId);
-        cb.SetGlobalTexture(LensMaskId, _lensMask);
-        Shader.SetGlobalVector(LensMaskOnId, new Vector4(1f, 0f, 0f, 1f));
-        Shader.SetGlobalFloat(ScopeGlassId, 1f);
-        if (!_loggedLensMask)
-        {
-            _loggedLensMask = true;
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO: a scope's lens (" + lens.name + ") left out of the thermal picture, its housing kept, as seen from " + (lensCamera ? "the thermal lens" : "the eye"));
-        }
-    }
+    private static readonly int LensMaskId = Shader.PropertyToID("_EnvgLensMask"), LensMaskOnId = Shader.PropertyToID("_EnvgLensMaskOn");
 
     // ---- the thermal lens's own camera (the real way): the scene drawn once more from the thermal objective, which sits
     // above and beside the eye, turned as the eye's view (the two are aligned at a distance), over the crop of the same
@@ -1646,8 +1592,6 @@ internal static class EnvgFusion
     private static int _loggedLensSearch; private static bool _loggedLensFound;
     private static Camera? _motionCamera;
     private static int _lensGrassDraws;
-    private static bool _lensActive;   // this frame the lens camera is in use (its objective found)
-    internal static bool LensWanted => EnvgFusionPlugin.FromLens?.Value == true && _lensActive;
 
 
     // the window of the thermal objective on the worn goggle (found again only when the goggle changes, at most once a
@@ -1706,7 +1650,7 @@ internal static class EnvgFusion
         return r;
     }
     private static bool _lensOffsetSet;
-    private static Camera? PlaceLens(Camera main, Matrix4x4 full, int width, int height, out Matrix4x4 drawn, out Matrix4x4 unjittered)
+    private static Camera PlaceLens(Camera main, Matrix4x4 full, int width, int height, out Matrix4x4 drawn, out Matrix4x4 unjittered)
     {
         drawn = unjittered = full;
         if (_lensCam == null)
@@ -1752,15 +1696,8 @@ internal static class EnvgFusion
         // its place: the objective's window on the goggle, else a little above the eye; turned as the eye's view
         Transform eye = main.transform;
         Transform? node = LensNode();
-        // (no objective found: the main camera's own buffers, as without the lens camera; a place guessed near the eye
-        // put the camera inside the goggle and its eyecups, a veil over the whole thermal picture)
-        _lensActive = node != null;
-        if (node == null)
-        {
-            drawn = main.projectionMatrix;
-            unjittered = main.nonJitteredProjectionMatrix;
-            return null;
-        }
+        // (no objective found for a moment, the goggle's model being made anew: the place last measured from the eye, or the
+        // device's own until there is one; never another way of drawing)
         // (held to the eye as the goggle is: the objective's place from the eye, followed only slowly, so the head
         // model's own small swaying with the breath and the stance does not shake the thermal picture against the
         // tubes'; a real change (the mount adjusted, the goggle flipped, another model) of more than 2 cm taken at once)
@@ -1768,8 +1705,8 @@ internal static class EnvgFusion
         // drawn apart from it, and sways and bobs against it while running): the objective's marker on the head model
         // shook the thermal picture left and right while running (the user's, K-3PS-C off). There the objective keeps the
         // place the eyepieces last measured from the eye, or the device's own until they have.
-        Vector3 local = eye.InverseTransformPoint(node.position);
-        bool eyepieces = EyepieceLink.ClaimedRecently;
+        Vector3 local = node != null ? eye.InverseTransformPoint(node.position) : Vector3.zero;
+        bool eyepieces = node != null && EyepieceLink.ClaimedRecently;
         if (!eyepieces)
         {
             if (!_lensOffsetSet)
@@ -1811,7 +1748,7 @@ internal static class EnvgFusion
             _lensLogs++;
             _loggedLensFound = node != null;
             Vector3 off = eye.InverseTransformPoint(at);
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: " + "at the goggle's objective (" + node.name + ")"
+            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: " + (node != null ? "at the goggle's objective (" + node.name + ")" : "no objective marker now: at the place kept from the eye")
                 + ", from the eye " + (off.x * 100f).ToString("F1") + " cm right, " + (off.y * 100f).ToString("F1") + " up, " + (off.z * 100f).ToString("F1") + " forward; "
                 + w + "x" + h + " over the crop " + c.x.ToString("F3") + "," + c.y.ToString("F3") + " " + c.z.ToString("F3") + "x" + c.w.ToString("F3"));
         }
@@ -1856,7 +1793,7 @@ internal static class EnvgFusion
     // the main camera's view (the lens camera's is a crop of it), drawn for the lens camera too
     private static void DrawInstancesForLens(System.Collections.IList list, Bounds bounds, int layerMask)
     {
-        if (_lensCam == null || !LensWanted)
+        if (_lensCam == null)
             return;
         foreach (object entry in list)
         {
@@ -2025,7 +1962,6 @@ internal static class EnvgFusion
         if (_glassMaterial == null)
         {
             Shader.SetGlobalVector(LensMaskOnId, Vector4.zero);
-            Shader.SetGlobalFloat(ScopeGlassId, 0f);
             return;
         }
         GameObject? gun = null;
@@ -2122,12 +2058,10 @@ internal static class EnvgFusion
             cb.SetGlobalVector(LensMaskTexelId, new Vector4(1f / _holeMask.width, 1f / _holeMask.height, _holeMask.width, _holeMask.height));
             // (in the thermal picture's own uv, read where this frame's jitter put it)
             Shader.SetGlobalVector(LensMaskOnId, new Vector4(1f, jitter.x, jitter.y, 1f));
-            Shader.SetGlobalFloat(ScopeGlassId, 0f);
         }
         else
         {
             Shader.SetGlobalVector(LensMaskOnId, Vector4.zero);
-            Shader.SetGlobalFloat(ScopeGlassId, 0f);
         }
     }
 
@@ -2202,11 +2136,7 @@ internal static class EnvgFusion
 
     private static void CopyMain(Camera source, Camera main, RenderTexture picture, RenderTexture normals, RenderTexture depth, RenderTexture albedo, RenderTexture specular, Vector2 jitter)
     {
-        bool lens = source != main;
-        if (lens)
-            FillWorldGlass(source);
-        else
-            ClearWorldGlass();
+        FillWorldGlass(source);
         if (_mainCopy == null || _mainCopyCamera != source)
         {
             if (_mainCopy != null && _mainCopyCamera != null)
@@ -2218,18 +2148,15 @@ internal static class EnvgFusion
         _mainCopy.Clear();
         _mainCopy.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
         // (the lens camera's picture is the crop itself: one sensor pixel is 1 / its size)
-        _mainCopy.SetGlobalVector(SrcCropId, lens ? new Vector4(0f, 0f, 1f, 1f) : Vector4.zero);
-        _mainCopy.SetGlobalVector(FootprintId, lens ? new Vector4(1f / normals.width, 1f / normals.height, 0f, 0f) : new Vector4(_crop.z / normals.width, _crop.w / normals.height, 0f, 0f));
+        _mainCopy.SetGlobalVector(SrcCropId, new Vector4(0f, 0f, 1f, 1f));
+        _mainCopy.SetGlobalVector(FootprintId, new Vector4(1f / normals.width, 1f / normals.height, 0f, 0f));
         _mainCopy.Blit(BuiltinRenderTextureType.CameraTarget, picture, Material, 25);
         _mainCopy.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
         _mainCopy.Blit(BuiltinRenderTextureType.GBuffer0, albedo, Material, 25);
         _mainCopy.Blit(BuiltinRenderTextureType.GBuffer1, specular, Material, 25);
         _mainCopy.Blit(normals, depth, Material, 12);
         DrawBodies(_mainCopy);
-        if (lens)
-            DrawGlass(_mainCopy, depth, jitter);
-        else
-            DrawScopeLens(_mainCopy, source, jitter, lens, normals);
+        DrawGlass(_mainCopy, depth, jitter);
         _mainCopy.SetGlobalVector(JitterId, Vector4.zero);
         _mainCopy.SetGlobalVector(SrcCropId, Vector4.zero);
 
