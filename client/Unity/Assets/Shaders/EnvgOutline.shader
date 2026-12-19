@@ -213,7 +213,7 @@ Shader "Justachae/FPANO/Outline"
         predicted = 0.0;
         float2 su = toScreen(cuv);
         float2 game = su - tex2Dlod(_EnvgRpMotion, float4(cuv, 0, 0)).xy;
-        if (_EnvgRpOn.x < 0.5 || tex2Dlod(_EnvgRpBody, float4(cuv, 0, 0)).r > 0.25)
+        if (_EnvgRpOn.x < 0.5 || tex2Dlod(_EnvgRpBody, float4(cuv, 0, 0)).g > 0.25)
             return toChainPrev(game);
         float d = tex2Dlod(_EnvgDepth, float4(cuv, 0, 0)).r;
         float3 view = float3((su.x * 2.0 - 1.0) * _EnvgRpTan.x, (su.y * 2.0 - 1.0) * _EnvgRpTan.y, -1.0) * d;
@@ -883,7 +883,7 @@ Shader "Justachae/FPANO/Outline"
             float4 _EnvgTan;           // xy: tan of half the field of view
             // _EnvgThermo (shared): x air (C), y heating per unit of absorbed light (C), z sky cooling (C), w path (m)
             float4 _EnvgThermo2;       // x: a material's residual heat (C), dark against light; y: body heat (0 off); z: ground patches (C)
-            sampler2D _EnvgBody;       // where people are (their share of each sensor pixel)
+            sampler2D _EnvgBody;       // r: how warm people show (0 the air, 1 bare skin), g: where they are (their share of each sensor pixel)
             sampler2D _EnvgNormalsSoft; // normals (rgb) averaged over several pixels
             sampler2D _EnvgFoliage;     // the share of rough (leafy) surfaces around
             float4 _EnvgGrassGain;      // x: the grass's texture of heat in the outline mode with the game's method; y: bare ground's warmth (C)
@@ -950,6 +950,26 @@ Shader "Justachae/FPANO/Outline"
                         native -= cover * _EnvgGrassGain.x * (0.6 + 0.8 * patchesN);
                     }
                     native = lerp(native, 34.0, hotBody);
+                    // clothes hang in folds: where the cloth bulges it stands off the body and is cooler, in the creases
+                    // it lies on it and is warmer. The bulge from how the normals turn across the point, within the cloth
+                    // (skin is bare, hard gear has no folds to speak of), near enough for a fold to be seen
+                    if (_EnvgThermo2.w > 1.5 && hotBody > 0.3 && hotBody < 0.75 && d < 14.0)
+                    {
+                        float2 ft = _MainTex_TexelSize.xy * 1.5;
+                        float2 px = float2(ft.x, 0), py = float2(0, ft.y);
+                        float here = min(min(tex2D(_EnvgBody, i.uv + px).r, tex2D(_EnvgBody, i.uv - px).r), min(tex2D(_EnvgBody, i.uv + py).r, tex2D(_EnvgBody, i.uv - py).r));
+                        float dr = tex2D(_EnvgDepth, i.uv + px).r, dl = tex2D(_EnvgDepth, i.uv - px).r, du = tex2D(_EnvgDepth, i.uv + py).r, dd = tex2D(_EnvgDepth, i.uv - py).r;
+                        float off = max(max(abs(dr - d), abs(dl - d)), max(abs(du - d), abs(dd - d)));
+                        if (here > 0.3 && off < 0.05)
+                        {
+                            float3 right = float3(_EnvgCamToWorld._m00, _EnvgCamToWorld._m10, _EnvgCamToWorld._m20), up = float3(_EnvgCamToWorld._m01, _EnvgCamToWorld._m11, _EnvgCamToWorld._m21);
+                            float bulge = dot((tex2D(_EnvgNormals, i.uv + px).rgb - tex2D(_EnvgNormals, i.uv - px).rgb) * 2.0, right)
+                                        + dot((tex2D(_EnvgNormals, i.uv + py).rgb - tex2D(_EnvgNormals, i.uv - py).rgb) * 2.0, up);
+                            // (a limb's own roundness is not a fold)
+                            bulge = sign(bulge) * max(abs(bulge) - 0.15, 0.0);
+                            native -= 1.5 * clamp(bulge * 1.5, -1.0, 1.0) * saturate((14.0 - d) / 8.0);
+                        }
+                    }
                     native = lerp(air, native, exp(-d / max(_EnvgThermo.w, 1.0)));
                     return float4(native / 100.0, 0, native / 100.0, 1);
                 }
