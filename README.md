@@ -71,7 +71,7 @@ This is a test version: the mod is still being tested in game, and things may ch
 - 显示内容：当前模式。
 - 夜视管增益、夜视亮度、白磷夜视开关。
 - 轮廓亮度、轮廓多少、草的轮廓强度。
-- 「高级」栏里还有热像分辨率、气温、延迟等参数，一般不用动。
+- 「高级」栏里还有气温、延迟等参数，一般不用动。
 
 ### 热像是怎么画的
 
