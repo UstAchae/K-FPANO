@@ -116,7 +116,7 @@ public static class EnvgPerfTest
             Density = NewHalf(RenderTextureFormat.ARGBHalf), Glow = NewHalf(RenderTextureFormat.ARGBHalf), LocalSquare = New(RenderTextureFormat.ARGBFloat), LocalMoments = NewHalf(RenderTextureFormat.ARGBFloat),
             Ridge = New(RenderTextureFormat.ARGBHalf), LitSoft = New(RenderTextureFormat.ARGBHalf), AlbedoSoft = New(RenderTextureFormat.ARGBHalf),
             Motion = New(RenderTextureFormat.RGHalf), EdgeHistA = New(RenderTextureFormat.RHalf), EdgeHistB = New(RenderTextureFormat.RHalf),
-            Width = W, Height = H, Oversample = 1, FromMain = true, MotionReady = true, Temporal = 0.8f, HeatTemporal = 0.8f,
+            Width = W, Height = H, Oversample = 1, MotionReady = true, Temporal = 0.8f, HeatTemporal = 0.8f,
             Tan = new Vector2(0.7f, 0.5f), CamToWorld = Matrix4x4.identity, DeltaTime = 1f / 60f,
             Amount = 1f, Softness = 0.4f, Brightness = 1f, GlowAmount = 0.6f, ResidualHeat = 4f, BodyHeat = 1f, GroundPatches = 2f, Air = 15f,
             NativeMethod = true, NativeGrass = true, GrassGain = 2f,

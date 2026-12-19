@@ -180,8 +180,6 @@ Shader "Justachae/FPANO/Outline"
     float4 _EnvgI2Dim;        // x: how far the tubes' gain is turned down (0 full gain, 1 dark)
     sampler2D _EnvgScene;     // the tube's picture the game's SSAA draws, read through the same full-screen mesh (so at i.uv)
     float4 _EnvgWashout;      // x: strength (0 off)
-    float4 _EnvgParallax;     // x: the thermal lens above the eye's tube (m), y: uv per unit of vertical slope (1 / (2 tan(half
-                              // vertical field))), z: the lens to the right of it (m, negative left), w: the same per horizontal slope
     float4 _EnvgField;        // xy: the thermal picture's half size (uv), z: its soft edge (uv of height), w: 1 on
 
     sampler2D _EnvgDepth;     // linear depth (m) of the scene, as the thermal picture
@@ -321,22 +319,6 @@ Shader "Justachae/FPANO/Outline"
         return abs(heatHistoryAt(previous).r - m1) <= SpreadHeld * sd + 1e-5;
     }
 
-    // the thermal lens sits above the tubes, its axis aligned with theirs at infinity: something near is seen by it a
-    // little lower than by the tubes, by the lens's height over the distance. What shows at a point of the eyepiece is
-    // what the thermal lens sees there: the scene that far above it.
-    float2 thermalUv(float2 uv)
-    {
-        // (uv on the screen; the result in the thermal textures' own uv)
-        if (_EnvgParallax.x <= 0.0 && _EnvgParallax.z == 0.0)
-            return toChain(uv);
-        // seen from the lens, a thing at distance d sits off by the lens's offset over d against the tube's view
-        float2 slope = float2(_EnvgParallax.z * _EnvgParallax.w, _EnvgParallax.x * _EnvgParallax.y);
-        float d = tex2Dlod(_EnvgDepth, float4(toChain(uv), 0, 0)).r;
-        float2 s = slope / max(d, 0.25);
-        d = tex2Dlod(_EnvgDepth, float4(toChain(uv + s), 0, 0)).r;
-        return toChain(uv + slope / max(d, 0.25));
-    }
-
     // the thermal picture is a rectangle (4:3) within the tubes' round field: outside it, the tubes' picture alone
     // when another mod's eyepieces show the picture (EyepieceFusion): xy the tubes' axis on the screen (uv), z how far
     // the device is down (the picture fades in as it settles), w 1; otherwise all 0, the field at the screen's centre
@@ -428,7 +410,7 @@ Shader "Justachae/FPANO/Outline"
         float field = thermalField(i.uv);
         if (field <= 0.0)
             return float4(0, 0, 0, 1);
-        float2 tuv = thermalUv(i.uv);
+        float2 tuv = toChain(i.uv);
         field *= beyondLens(tuv) * (1.0 - scopeLens(i.uv));
         if (field <= 0.0)
             return float4(0, 0, 0, 1);
@@ -447,7 +429,7 @@ Shader "Justachae/FPANO/Outline"
         return float4(col * washout(i.uv) * field, 1);
     }
 
-    // ---- the F-PANO's symbology (passes 42, 43): stroke glyphs of seven segments, 0.5 wide and 1 high from their lower
+    // ---- the F-PANO's symbology (passes 23, 43): stroke glyphs of seven segments, 0.5 wide and 1 high from their lower
     // left corner (bits a 1 top, b 2 top right, c 4 bottom right, d 8 bottom, e 16 bottom left, f 32 top left, g 64 middle)
     static const float Segments[10] = { 63, 6, 91, 79, 102, 109, 125, 7, 127, 111 };
     float segDist(float2 p, float2 a, float2 b)
@@ -1174,7 +1156,7 @@ Shader "Justachae/FPANO/Outline"
                 float field = thermalField(i.uv);
                 if (field <= 0.0)
                     return float4(0, 0, 0, 0);
-                float2 tuv = thermalUv(i.uv);
+                float2 tuv = toChain(i.uv);
                 field *= beyondLens(tuv) * (1.0 - scopeLens(i.uv));
                 // the picture in two layers, as a thermal core's detail enhancement makes it: the base (the heat averaged
                 // over one surface only, so no halo crosses an edge), equalized over the display; the detail (the heat
@@ -1194,139 +1176,135 @@ Shader "Justachae/FPANO/Outline"
             ENDCG
         }
 
-        // 22: normals, with the forward-drawn surfaces' own (from the full depth's slopes, facing the camera)
+        // 22: then along y into the full size: each pixel its own value and its own depth (so the surfaces stay apart
+        // at full size), the taps from the half-size pass 40, over the same surface by the half-size depth
         Pass
         {
             CGPROGRAM
             #pragma vertex vert
-            #pragma fragment fragNormalsFwd
-            sampler2D _EnvgFullDepth;  // the thermal camera's own depth buffer (raw), with what was drawn forward
-            float4 _EnvgZBuffer;       // _ZBufferParams for the thermal camera
-            float fullLinear(float2 uv)
+            #pragma fragment fragWideHalfDown
+            #pragma target 3.0
+            float4 _EnvgWide;
+            sampler2D _EnvgDepthHalf;
+            sampler2D _EnvgWideOwn;
+            float4 fragWideHalfDown(v2f i) : SV_Target
             {
-                float raw = tex2D(_EnvgFullDepth, uv).r;
-            #if defined(UNITY_REVERSED_Z)
-                if (raw <= 1e-7) return 1e6;
-            #else
-                if (raw >= 1.0 - 1e-7) return 1e6;
-            #endif
-                return 1.0 / (_EnvgZBuffer.z * raw + _EnvgZBuffer.w);
-            }
-            // drawn forward here: a surface in the full depth clearly in front of the deferred one, or where that has none
-            float forwardAt(float2 uv)
-            {
-                float full = fullLinear(uv);
-                if (full > 1e5)
-                    return 0;
-                float4 g = tex2D(_EnvgNormals, uv);
-                if (dot(g.rgb, g.rgb) < 1e-4)
-                    return 1;
-                float d = tex2D(_EnvgDepth, uv).r;
-                return full < d * 0.97 - 0.03 ? 1 : 0;
-            }
-            float4x4 _EnvgCamToWorld;
-            float4 _EnvgTan;
-            float3 viewPos(float2 uv)
-            {
-                return float3((uv.x * 2.0 - 1.0) * _EnvgTan.x, (uv.y * 2.0 - 1.0) * _EnvgTan.y, -1.0) * fullLinear(uv);
-            }
-            float4 fragNormalsFwd(v2f i) : SV_Target
-            {
-                float4 g = tex2D(_EnvgNormals, i.uv);
-                if (forwardAt(i.uv) < 0.5)
-                    return g;
-                float2 t = _MainTex_TexelSize.xy;
-                float3 p = viewPos(i.uv);
-                // the slope on the side nearer in depth (the other side may be the ground behind a blade)
-                float3 r = viewPos(i.uv + float2(t.x, 0)) - p, l = p - viewPos(i.uv - float2(t.x, 0));
-                float3 u = viewPos(i.uv + float2(0, t.y)) - p, d = p - viewPos(i.uv - float2(0, t.y));
-                float3 dx = abs(r.z) < abs(l.z) ? r : l;
-                float3 dy = abs(u.z) < abs(d.z) ? u : d;
-                float3 n = cross(dx, dy);
-                if (dot(n, n) < 1e-12 || abs(dx.z) > 0.5 || abs(dy.z) > 0.5)
-                    n = -normalize(p);   // a blade a pixel wide: facing the camera
-                n = normalize(n);
-                if (dot(n, p) > 0)
-                    n = -n;
-                float3 w = normalize(mul((float3x3)_EnvgCamToWorld, n));
-                return float4(w * 0.5 + 0.5, 1);
+                float k = -0.5 / max(_EnvgWide.x * _EnvgWide.x, 1e-4);
+                float d0 = tex2Dlod(_EnvgDepth, float4(i.uv, 0, 0)).r;
+                float tol = 0.04 * d0 + 0.05;
+                float4 s = tex2Dlod(_EnvgWideOwn, float4(i.uv, 0, 0));
+                float total = 1.0;
+                int r = (int)_EnvgWide.y;
+                [loop] for (int n = 1; n <= r; n += 2)
+                {
+                    float wa = exp(k * n * n), wb = exp(k * (n + 1) * (n + 1));
+                    float w = wa + wb;
+                    float2 o = _EnvgWide.zw * ((n * wa + (n + 1) * wb) / w);
+                    float a = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv + o, 0, 0)).r - d0) / tol);
+                    float b = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv - o, 0, 0)).r - d0) / tol);
+                    s += tex2Dlod(_MainTex, float4(i.uv + o, 0, 0)) * a + tex2Dlod(_MainTex, float4(i.uv - o, 0, 0)) * b;
+                    total += a + b;
+                }
+                return s / total;
             }
             ENDCG
         }
 
-        // 23: albedo, with the forward-drawn surfaces marked as vegetation (pure green, as the instanced grass)
+        // 23: the heading HUD in the fused picture in the eyepieces, added light lit as the ENVG-B's symbology: a ring
+        // around the heading in degrees (stroke digits)
         Pass
         {
+            Blend One One
             CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragAlbedoFwd
-            sampler2D _EnvgFullDepth;  // the thermal camera's own depth buffer (raw), with what was drawn forward
-            float4 _EnvgZBuffer;       // _ZBufferParams for the thermal camera
-            float fullLinear(float2 uv)
+            #pragma vertex vertScreen
+            #pragma fragment fragHud
+            #pragma target 3.0
+            float digitDist(float2 p, int n) { return glyphDist(p, Segments[clamp(n, 0, 9)]); }
+            float4 fragHud(v2f i) : SV_Target
             {
-                float raw = tex2D(_EnvgFullDepth, uv).r;
-            #if defined(UNITY_REVERSED_Z)
-                if (raw <= 1e-7) return 1e6;
-            #else
-                if (raw >= 1.0 - 1e-7) return 1e6;
-            #endif
-                return 1.0 / (_EnvgZBuffer.z * raw + _EnvgZBuffer.w);
-            }
-            // drawn forward here: a surface in the full depth clearly in front of the deferred one, or where that has none
-            float forwardAt(float2 uv)
-            {
-                float full = fullLinear(uv);
-                if (full > 1e5)
-                    return 0;
-                float4 g = tex2D(_EnvgNormals, uv);
-                if (dot(g.rgb, g.rgb) < 1e-4)
-                    return 1;
-                float d = tex2D(_EnvgDepth, uv).r;
-                return full < d * 0.97 - 0.03 ? 1 : 0;
-            }
-            float4 fragAlbedoFwd(v2f i) : SV_Target
-            {
-                return forwardAt(i.uv) > 0.5 ? float4(0, 0.25, 0, 1) : tex2D(_MainTex, i.uv);
+                // in the ring's own units (radius 1, y up)
+                float2 q = (i.uv - _FpanoHud.xy) * float2(_FpanoHud.w, 1.0) / max(_FpanoHud.z, 1e-5);
+                if (_FpanoHudB.z <= 0.0 || abs(q.x) > 1.4 || abs(q.y) > 1.4)
+                    return float4(0, 0, 0, 1);
+                float px = 1.0 / max(_FpanoHud.z * _FpanoHudB.w, 1.0);
+                float r = length(q);
+                // signed distances to each shape's edge, in pixels, positive inside
+                float ringSd = (0.055 - abs(r - 1.0)) / px;
+                // the digits and the degree sign, centred
+                int heading = (int)(_FpanoHudB.x + 0.5);
+                int count = heading >= 100 ? 3 : heading >= 10 ? 2 : 1;
+                float h = 0.44, gap = 0.3 * h, w = 0.5 * h;
+                float total = count * (w + gap) + 0.26 * h;
+                float x0 = -0.5 * total;
+                float textSd = -1e3;
+                int div = count == 3 ? 100 : count == 2 ? 10 : 1;
+                [unroll] for (int k = 0; k < 3; k++)
+                {
+                    if (k < count)
+                    {
+                        int digit = (heading / div) % 10;
+                        float2 p = (q - float2(x0 + k * (w + gap), -0.5 * h)) / h;
+                        textSd = max(textSd, (0.045 - digitDist(p, digit) * h) / px);
+                        div = max(div / 10, 1);
+                    }
+                }
+                float2 deg = float2(x0 + count * (w + gap) + 0.12 * h, 0.5 * h - 0.12 * h);
+                textSd = max(textSd, (0.035 - abs(length(q - deg) - 0.09 * h)) / px);
+                // lit as the ENVG-B's symbology: a near-white core and a cyan glow falling off over a few pixels (its
+                // width a fifth of the text's em), gone before the shape's reach
+                float glowPx = max(0.22 * h / 0.7 / px, 0.5);
+                // the digits cyan-white, the ring in the overlay's own amber, each glowing in its colour
+                float2 t = hudLight(textSd, glowPx), g = hudLight(ringSd, glowPx);
+                float3 col = float3(0.80, 1.00, 1.00) * t.x + float3(0.10, 0.75, 1.00) * t.y + _EnvgCore.rgb * g.x + _EnvgHalo.rgb * g.y;
+                return float4(col * _FpanoHudB.z, 1);
             }
             ENDCG
         }
 
-        // 24: linear depth, with the forward-drawn surfaces in front
+        // 24: the I2 gain bar, as the ENVG-B's: a yellow outline filled from the bottom at the tubes' gain, "I2 GAIN"
+        // under it, at the left of the thermal picture, while the gain changes and a moment after
         Pass
         {
+            Blend One One
             CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragDepthFwd
-            sampler2D _EnvgFullDepth;  // the thermal camera's own depth buffer (raw), with what was drawn forward
-            float4 _EnvgZBuffer;       // _ZBufferParams for the thermal camera
-            float fullLinear(float2 uv)
+            #pragma vertex vertScreen
+            #pragma fragment fragGainBar
+            #pragma target 3.0
+            float4 _FpanoGain;   // x: the thermal picture's left edge (uv), y: its centre (uv), z: its half height (uv),
+                                 // w: the gain (below 0: not shown)
+            static const float Label[7] = { 6, 91, 0, 61, 119, 6, 55 };   // I 2 (space) G A I N
+            float4 fragGainBar(v2f i) : SV_Target
             {
-                float raw = tex2D(_EnvgFullDepth, uv).r;
-            #if defined(UNITY_REVERSED_Z)
-                if (raw <= 1e-7) return 1e6;
-            #else
-                if (raw >= 1.0 - 1e-7) return 1e6;
-            #endif
-                return 1.0 / (_EnvgZBuffer.z * raw + _EnvgZBuffer.w);
-            }
-            // drawn forward here: a surface in the full depth clearly in front of the deferred one, or where that has none
-            float forwardAt(float2 uv)
-            {
-                float full = fullLinear(uv);
-                if (full > 1e5)
-                    return 0;
-                float4 g = tex2D(_EnvgNormals, uv);
-                if (dot(g.rgb, g.rgb) < 1e-4)
-                    return 1;
-                float d = tex2D(_EnvgDepth, uv).r;
-                return full < d * 0.97 - 0.03 ? 1 : 0;
-            }
-            float4 fragDepthFwd(v2f i) : SV_Target
-            {
-                float d = tex2D(_EnvgDepth, i.uv).r;
-                if (forwardAt(i.uv) > 0.5)
-                    d = fullLinear(i.uv);
-                return float4(d, d, d, 1);
+                if (_FpanoGain.w < 0.0 || _FpanoHudB.z <= 0.0)
+                    return float4(0, 0, 0, 1);
+                float H = _FpanoHudB.w;
+                float2 p = float2(i.uv.x * _FpanoHud.w, i.uv.y) * H;   // pixels
+                float halfH = _FpanoGain.z * H;
+                float ts = max(10.0, 0.104 * halfH), lw = max(1.0, 0.07 * ts);
+                float gx = _FpanoGain.x * _FpanoHud.w * H + 0.9 * ts;
+                float cy = _FpanoGain.y * H;
+                float gTop = cy + 0.55 * halfH, gBottom = cy - 0.45 * halfH;
+                float gw = 0.32 * ts, gMid = 0.5 * (gTop + gBottom), gHalf = 0.5 * (gTop - gBottom);
+                if (p.x < gx - gw - 2.0 * ts || p.x > gx + 5.0 * ts || p.y < gBottom - 2.5 * ts || p.y > gTop + 2.0 * ts)
+                    return float4(0, 0, 0, 1);
+                float sd = boxSd(p, float2(gx, gTop), float2(gw, 0.5 * lw));
+                sd = max(sd, boxSd(p, float2(gx, gBottom), float2(gw, 0.5 * lw)));
+                sd = max(sd, boxSd(p, float2(gx - gw, gMid), float2(0.5 * lw, gHalf)));
+                sd = max(sd, boxSd(p, float2(gx + gw, gMid), float2(0.5 * lw, gHalf)));
+                float inner = gHalf - 2.0 * lw, filled = 2.0 * inner * saturate(_FpanoGain.w);
+                if (filled > 0.5)
+                    sd = max(sd, boxSd(p, float2(gx, gBottom + 2.0 * lw + 0.5 * filled), float2(gw - 2.0 * lw, 0.5 * filled)));
+                // the label, glyphs half the em high
+                float gh = 0.5 * ts, adv = 0.8 * gh;
+                float2 at = float2(gx - gw, gBottom - 1.2 * ts);
+                [unroll] for (int k = 0; k < 7; k++)
+                {
+                    if (Label[k] > 0.5)
+                        sd = max(sd, 0.09 * gh - glyphDist((p - at - float2(k * adv, 0.0)) / gh, Label[k]) * gh);
+                }
+                float2 l = hudLight(sd, max(0.22 * ts, 0.5));
+                float3 yellow = float3(1.0, 214.0 / 255.0, 110.0 / 255.0);
+                return float4((yellow * l.x + yellow * 0.6 * l.y) * _FpanoHudB.z, 1);
             }
             ENDCG
         }
@@ -1790,6 +1768,7 @@ Shader "Justachae/FPANO/Outline"
             }
             ENDCG
         }
+
         // 37: the tube's picture at the set gain (the eyepieces' copy of it)
         Pass
         {
@@ -1803,7 +1782,6 @@ Shader "Justachae/FPANO/Outline"
             }
             ENDCG
         }
-
 
         // 38: how many frames the heat's history now holds (pass 36): one more where last frame saw the same surface
         // (up to HeatFrames), one where it was held to the neighbourhood, none where there was no history
@@ -1870,139 +1848,6 @@ Shader "Justachae/FPANO/Outline"
                     total += a + b;
                 }
                 return s / total;
-            }
-            ENDCG
-        }
-
-        // 41: then along y into the full size: each pixel its own value and its own depth (so the surfaces stay apart
-        // at full size), the taps from the half-size pass 40, over the same surface by the half-size depth
-        Pass
-        {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragWideHalfDown
-            #pragma target 3.0
-            float4 _EnvgWide;
-            sampler2D _EnvgDepthHalf;
-            sampler2D _EnvgWideOwn;
-            float4 fragWideHalfDown(v2f i) : SV_Target
-            {
-                float k = -0.5 / max(_EnvgWide.x * _EnvgWide.x, 1e-4);
-                float d0 = tex2Dlod(_EnvgDepth, float4(i.uv, 0, 0)).r;
-                float tol = 0.04 * d0 + 0.05;
-                float4 s = tex2Dlod(_EnvgWideOwn, float4(i.uv, 0, 0));
-                float total = 1.0;
-                int r = (int)_EnvgWide.y;
-                [loop] for (int n = 1; n <= r; n += 2)
-                {
-                    float wa = exp(k * n * n), wb = exp(k * (n + 1) * (n + 1));
-                    float w = wa + wb;
-                    float2 o = _EnvgWide.zw * ((n * wa + (n + 1) * wb) / w);
-                    float a = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv + o, 0, 0)).r - d0) / tol);
-                    float b = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv - o, 0, 0)).r - d0) / tol);
-                    s += tex2Dlod(_MainTex, float4(i.uv + o, 0, 0)) * a + tex2Dlod(_MainTex, float4(i.uv - o, 0, 0)) * b;
-                    total += a + b;
-                }
-                return s / total;
-            }
-            ENDCG
-        }
-
-        // 42: the heading HUD in the fused picture in the eyepieces, added light lit as the ENVG-B's symbology: a ring
-        // around the heading in degrees (stroke digits)
-        Pass
-        {
-            Blend One One
-            CGPROGRAM
-            #pragma vertex vertScreen
-            #pragma fragment fragHud
-            #pragma target 3.0
-            float digitDist(float2 p, int n) { return glyphDist(p, Segments[clamp(n, 0, 9)]); }
-            float4 fragHud(v2f i) : SV_Target
-            {
-                // in the ring's own units (radius 1, y up)
-                float2 q = (i.uv - _FpanoHud.xy) * float2(_FpanoHud.w, 1.0) / max(_FpanoHud.z, 1e-5);
-                if (_FpanoHudB.z <= 0.0 || abs(q.x) > 1.4 || abs(q.y) > 1.4)
-                    return float4(0, 0, 0, 1);
-                float px = 1.0 / max(_FpanoHud.z * _FpanoHudB.w, 1.0);
-                float r = length(q);
-                // signed distances to each shape's edge, in pixels, positive inside
-                float ringSd = (0.055 - abs(r - 1.0)) / px;
-                // the digits and the degree sign, centred
-                int heading = (int)(_FpanoHudB.x + 0.5);
-                int count = heading >= 100 ? 3 : heading >= 10 ? 2 : 1;
-                float h = 0.44, gap = 0.3 * h, w = 0.5 * h;
-                float total = count * (w + gap) + 0.26 * h;
-                float x0 = -0.5 * total;
-                float textSd = -1e3;
-                int div = count == 3 ? 100 : count == 2 ? 10 : 1;
-                [unroll] for (int k = 0; k < 3; k++)
-                {
-                    if (k < count)
-                    {
-                        int digit = (heading / div) % 10;
-                        float2 p = (q - float2(x0 + k * (w + gap), -0.5 * h)) / h;
-                        textSd = max(textSd, (0.045 - digitDist(p, digit) * h) / px);
-                        div = max(div / 10, 1);
-                    }
-                }
-                float2 deg = float2(x0 + count * (w + gap) + 0.12 * h, 0.5 * h - 0.12 * h);
-                textSd = max(textSd, (0.035 - abs(length(q - deg) - 0.09 * h)) / px);
-                // lit as the ENVG-B's symbology: a near-white core and a cyan glow falling off over a few pixels (its
-                // width a fifth of the text's em), gone before the shape's reach
-                float glowPx = max(0.22 * h / 0.7 / px, 0.5);
-                // the digits cyan-white, the ring in the overlay's own amber, each glowing in its colour
-                float2 t = hudLight(textSd, glowPx), g = hudLight(ringSd, glowPx);
-                float3 col = float3(0.80, 1.00, 1.00) * t.x + float3(0.10, 0.75, 1.00) * t.y + _EnvgCore.rgb * g.x + _EnvgHalo.rgb * g.y;
-                return float4(col * _FpanoHudB.z, 1);
-            }
-            ENDCG
-        }
-
-        // 43: the I2 gain bar, as the ENVG-B's: a yellow outline filled from the bottom at the tubes' gain, "I2 GAIN"
-        // under it, at the left of the thermal picture, while the gain changes and a moment after
-        Pass
-        {
-            Blend One One
-            CGPROGRAM
-            #pragma vertex vertScreen
-            #pragma fragment fragGainBar
-            #pragma target 3.0
-            float4 _FpanoGain;   // x: the thermal picture's left edge (uv), y: its centre (uv), z: its half height (uv),
-                                 // w: the gain (below 0: not shown)
-            static const float Label[7] = { 6, 91, 0, 61, 119, 6, 55 };   // I 2 (space) G A I N
-            float4 fragGainBar(v2f i) : SV_Target
-            {
-                if (_FpanoGain.w < 0.0 || _FpanoHudB.z <= 0.0)
-                    return float4(0, 0, 0, 1);
-                float H = _FpanoHudB.w;
-                float2 p = float2(i.uv.x * _FpanoHud.w, i.uv.y) * H;   // pixels
-                float halfH = _FpanoGain.z * H;
-                float ts = max(10.0, 0.104 * halfH), lw = max(1.0, 0.07 * ts);
-                float gx = _FpanoGain.x * _FpanoHud.w * H + 0.9 * ts;
-                float cy = _FpanoGain.y * H;
-                float gTop = cy + 0.55 * halfH, gBottom = cy - 0.45 * halfH;
-                float gw = 0.32 * ts, gMid = 0.5 * (gTop + gBottom), gHalf = 0.5 * (gTop - gBottom);
-                if (p.x < gx - gw - 2.0 * ts || p.x > gx + 5.0 * ts || p.y < gBottom - 2.5 * ts || p.y > gTop + 2.0 * ts)
-                    return float4(0, 0, 0, 1);
-                float sd = boxSd(p, float2(gx, gTop), float2(gw, 0.5 * lw));
-                sd = max(sd, boxSd(p, float2(gx, gBottom), float2(gw, 0.5 * lw)));
-                sd = max(sd, boxSd(p, float2(gx - gw, gMid), float2(0.5 * lw, gHalf)));
-                sd = max(sd, boxSd(p, float2(gx + gw, gMid), float2(0.5 * lw, gHalf)));
-                float inner = gHalf - 2.0 * lw, filled = 2.0 * inner * saturate(_FpanoGain.w);
-                if (filled > 0.5)
-                    sd = max(sd, boxSd(p, float2(gx, gBottom + 2.0 * lw + 0.5 * filled), float2(gw - 2.0 * lw, 0.5 * filled)));
-                // the label, glyphs half the em high
-                float gh = 0.5 * ts, adv = 0.8 * gh;
-                float2 at = float2(gx - gw, gBottom - 1.2 * ts);
-                [unroll] for (int k = 0; k < 7; k++)
-                {
-                    if (Label[k] > 0.5)
-                        sd = max(sd, 0.09 * gh - glyphDist((p - at - float2(k * adv, 0.0)) / gh, Label[k]) * gh);
-                }
-                float2 l = hudLight(sd, max(0.22 * ts, 0.5));
-                float3 yellow = float3(1.0, 214.0 / 255.0, 110.0 / 255.0);
-                return float4((yellow * l.x + yellow * 0.6 * l.y) * _FpanoHudB.z, 1);
             }
             ENDCG
         }

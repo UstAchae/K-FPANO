@@ -10,19 +10,16 @@ internal sealed class EnvgChainInput
 {
     // the scene, at the processing size
     public RenderTexture? Picture, Normals, Depth, Albedo, Specular, Body;
-    // for the own-camera path only (forward-drawn things merged into the deferred buffers)
-    public RenderTexture? FullDepth, NormalsFwd, AlbedoFwd, DepthFwd;
     // working textures, at the processing size
     public RenderTexture? HeatBase, GrassMask;
     public RenderTexture? Heat2x, Seams, GeoSource, GeoAcross, GeoNear, GeoFar, NormalsSoft, Foliage, HistoryB, Blurred, Surround, Across, Edges, Presence,
         Density, Glow, LocalSquare, LocalMoments, Ridge, LitSoft, AlbedoSoft;
     // temporal smoothing (the game's motion vectors and the edge strength followed in time)
     public RenderTexture? Motion, EdgeHistA, EdgeHistB;
-    public bool FromMain = true, MotionReady;
+    public bool MotionReady;
     public int Width, Height, Oversample = 1;
     public Matrix4x4 CamToWorld = Matrix4x4.identity;
     public Vector2 Tan = Vector2.one;
-    public Vector4 ZBuffer;
     public float DeltaTime = 1f / 60f;
 
     // settings (as the config sets them)
@@ -52,8 +49,6 @@ internal static class EnvgChain
     private static readonly int BodyId = Shader.PropertyToID("_EnvgBody");
     private static readonly int CamToWorldId = Shader.PropertyToID("_EnvgCamToWorld");
     private static readonly int TanId = Shader.PropertyToID("_EnvgTan");
-    private static readonly int FullDepthId = Shader.PropertyToID("_EnvgFullDepth");
-    private static readonly int ZBufferId = Shader.PropertyToID("_EnvgZBuffer");
     private static readonly int ThermoId = Shader.PropertyToID("_EnvgThermo");
     private static readonly int GrassGainId = Shader.PropertyToID("_EnvgGrassGain");
     private static readonly int GrassMaskId = Shader.PropertyToID("_EnvgGrassMask");
@@ -262,20 +257,8 @@ internal static class EnvgChain
             cb.SetGlobalTexture(BodyId, t.Body);
         cb.SetGlobalMatrix(CamToWorldId, t.CamToWorld);
         cb.SetGlobalVector(TanId, new Vector4(t.Tan.x, t.Tan.y, t.Tan.x, t.Tan.y));
-        // (own camera) what was drawn forward joins the deferred buffers: its depth, a normal from it, the vegetation mark
-        if (!t.FromMain && t.FullDepth != null && t.NormalsFwd != null && t.AlbedoFwd != null && t.DepthFwd != null)
-        {
-            cb.SetGlobalTexture(FullDepthId, t.FullDepth);
-            cb.SetGlobalVector(ZBufferId, t.ZBuffer);
-            Step(cb, t.Normals, t.NormalsFwd, m, 22);
-            Step(cb, t.Albedo, t.AlbedoFwd, m, 23);
-            Step(cb, t.Depth, t.DepthFwd, m, 24);
-            cb.SetGlobalTexture(NormalsId, t.NormalsFwd);
-            cb.SetGlobalTexture(AlbedoId, t.AlbedoFwd);
-            cb.SetGlobalTexture(DepthId, t.DepthFwd);
-        }
         // the depth at half the size, for the wide blurs over one surface (Blur)
-        RenderTexture? depthNow = !t.FromMain && t.DepthFwd != null ? t.DepthFwd : t.Depth;
+        RenderTexture? depthNow = t.Depth;
         if (depthNow != null && fineWidth >= 32 && fineHeight >= 32)
         {
             Ensure(ref _depthHalf, fineWidth / 2, fineHeight / 2, RenderTextureFormat.RGFloat, "Justachae thermal depth, half size");
@@ -285,7 +268,7 @@ internal static class EnvgChain
         if (t.GrassMask != null)
             cb.SetGlobalTexture(GrassMaskId, t.GrassMask);
         cb.SetGlobalVector(GrassGainId, new Vector4(t.GrassGain, t.RoadWarm, 0f, 0f));
-        cb.SetGlobalVector(Thermo2Id, new Vector4(t.ResidualHeat, t.FromMain ? t.BodyHeat : 0f, t.GroundPatches, t.NativeMethod ? (t.NativeGrass ? 2f : 1f) : 0f));
+        cb.SetGlobalVector(Thermo2Id, new Vector4(t.ResidualHeat, t.BodyHeat, t.GroundPatches, t.NativeMethod ? (t.NativeGrass ? 2f : 1f) : 0f));
         // only the sun heats surfaces enough to show (lamps and torches don't): the light's heating is scaled by daylight
         cb.SetGlobalVector(ThermoId, new Vector4(t.Air, t.LightHeating * t.Daylight, t.SkyCooling, 800f));
         // the geometric source (normals, inverse depth) smoothed by one and by two pixels, for smooth geometric edges
@@ -345,7 +328,7 @@ internal static class EnvgChain
             }
         }
         _lastFrame = t.Frame;
-        if (t.FromMain && t.MotionReady && t.HeatTemporal > 0f && t.Motion != null && t.HistoryB != null)
+        if (t.MotionReady && t.HeatTemporal > 0f && t.Motion != null && t.HistoryB != null)
         {
             // (made anew at another size, the history and its count hold nothing yet: the history starts anew)
             RenderTexture? wasA = _heatHistA, wasB = _heatHistB, wasCa = _countA, wasCb = _countB;
@@ -424,7 +407,7 @@ internal static class EnvgChain
         // like the game's TAA: last frame's edge strength, brought to where things are now by the game's motion vectors
         // and held within this frame's neighbourhood, blended in before the threshold
         RenderTexture followed = t.Edges!;
-        if (t.FromMain && t.MotionReady && t.Temporal > 0f && t.Motion != null && t.EdgeHistA != null && t.EdgeHistB != null)
+        if (t.MotionReady && t.Temporal > 0f && t.Motion != null && t.EdgeHistA != null && t.EdgeHistB != null)
         {
             RenderTexture previous = _edgeFlip ? t.EdgeHistA : t.EdgeHistB;
             RenderTexture next = _edgeFlip ? t.EdgeHistB : t.EdgeHistA;
@@ -475,7 +458,7 @@ internal static class EnvgChain
     private static readonly int WideId = Shader.PropertyToID("_EnvgWide");
     // A wide one (a step of 2.5 pixels or more: smooth over a dozen pixels and more) is worked out at half the size:
     // across on a half-size copy, then down into the full size, each pixel keeping its own value and, over one surface,
-    // its own depth (pass 39 to 41). A quarter of the pixels and half the taps across, half the taps down: the chain's
+    // its own depth (pass 39, 40 and 22). A quarter of the pixels and half the taps across, half the taps down: the chain's
     // largest cost (measured offline at the game's size: the wide blurs were three quarters of it).
     private static readonly int DepthHalfId = Shader.PropertyToID("_EnvgDepthHalf");
     private static readonly int WideOwnId = Shader.PropertyToID("_EnvgWideOwn");
@@ -508,7 +491,7 @@ internal static class EnvgChain
             if (sameSurface)
             {
                 cb.SetGlobalTexture(WideOwnId, from);
-                Step(cb, _halfMid, to, m, 41);
+                Step(cb, _halfMid, to, m, 22);
             }
             else
                 Step(cb, _halfMid, to, m, 33);

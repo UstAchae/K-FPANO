@@ -78,7 +78,6 @@ public static class EnvgPreview
             Ridge = New(fw, fh, RenderTextureFormat.ARGBHalf),
             LitSoft = New(fw, fh, RenderTextureFormat.ARGBHalf),
             AlbedoSoft = New(fw, fh, RenderTextureFormat.ARGBHalf),
-            FromMain = true,
             MotionReady = false,
             Width = width,
             Height = height,
@@ -145,8 +144,6 @@ public static class EnvgPreview
         Graphics.Blit(tube, screen);
         float field = frame.TryGetValue("thermalField", out float tf) ? tf : 0f;
         m.SetVector("_EnvgField", new Vector4(0.4f * field * sh / sw, 0.3f * field, 4f / sh, field > 0f ? 1f : 0f));
-        float lens = (frame.TryGetValue("lensOffset", out float lo) ? lo : 0f) * 0.01f;
-        m.SetVector("_EnvgParallax", new Vector4(lens, 0.5f / Mathf.Max(t.Tan.y, 1e-4f), 0f, 0f));
         Mesh quad = FullScreenQuad();
         m.SetVector("_EnvgScreenTexel", new Vector4(1f / screen.width / crop.z, 1f / screen.height / crop.w, frame.TryGetValue("lineWidth", out float lw) ? lw : 1.5f, 0f));
         m.SetTexture("_EnvgScene", screen);
