@@ -1844,57 +1844,7 @@ Shader "Justachae/FPANO/Outline"
             ENDCG
         }
 
-        // 41: the copy of pass 25 with what decals cover left out (_EnvgDecalMask: how much they replace of the colour, r,
-        // and of the normals, g; _EnvgDecalPick: which of the two). The weight left goes with it, for pass 42
-        Pass
-        {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragCopyPainted
-            float4 _EnvgJitter, _EnvgFootprint;
-            sampler2D _EnvgDecalMask;
-            float4 _EnvgDecalPick;
-            float4 fragCopyPainted(v2f i) : SV_Target
-            {
-                float2 first; float fall;
-                float2 at = sampleAt(toScreen(i.uv) + _EnvgJitter.xy, _EnvgFootprint.xy, first, fall);
-                float4 sum = 0;
-                float wsum = 0;
-                [unroll] for (int y = 0; y < 4; y++)
-                    [unroll] for (int x = 0; x < 4; x++)
-                    {
-                        float2 c = first + float2(x, y);
-                        float2 d = c - at;
-                        float w = exp(fall * dot(d, d));
-                        float4 uv = float4(c / _MainTex_TexelSize.zw, 0, 0);
-                        // (a quarter covered already left out: what is mixed in at a decal's soft edge showed as its outline)
-                        float bare = w * saturate(1.0 - 4.0 * dot(tex2Dlod(_EnvgDecalMask, uv).rg, _EnvgDecalPick.xy));
-                        sum += float4(tex2Dlod(_MainTex, uv).rgb * bare, bare);
-                        wsum += w;
-                    }
-                return sum / wsum;
-            }
-            ENDCG
-        }
-
-        // 42: what was left out filled from around it: its own smaller and smaller pictures (mips) laid under it, each as
-        // far as it has bare surface
-        Pass
-        {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment fragFillPainted
-            float4 fragFillPainted(v2f i) : SV_Target
-            {
-                float4 c = 0;
-                [unroll] for (int l = 0; l < 9; l++)
-                    c += tex2Dlod(_MainTex, float4(i.uv, 0, l)) * (1.0 - saturate(c.a));
-                return float4(c.rgb / max(c.a, 1e-4), 1);
-            }
-            ENDCG
-        }
-
-        // 43: the glass (its layer at the sensor's pixels, weighted by how much of each it covers) over the thermal
+        // 41: the glass (its layer at the sensor's pixels, weighted by how much of each it covers) over the thermal
         // picture's copies. _EnvgGlassKind x: 0 the colour (an even one, y), 1 the normals, 2 the distance, 3 nothing seen
         // through it (the people, the grass)
         Pass

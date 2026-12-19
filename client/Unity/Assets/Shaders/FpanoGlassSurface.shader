@@ -1,6 +1,5 @@
 // What the thermal picture needs drawn besides the main camera's own frame (ThermalScene, the plugin's LayGlass and
-// CopySurfaces): the glass, which long-wave infrared does not pass, as a layer of its own; and where the game's wall
-// paint (decals) lies, to be left out of the thermal picture's copies.
+// CopySurfaces): the glass, which long-wave infrared does not pass, as a layer of its own; and the sights drawn late.
 Shader "Justachae/FPANO/GlassSurface"
 {
     SubShader
@@ -40,59 +39,6 @@ Shader "Justachae/FPANO/GlassSurface"
                 layer = float4(n * 0.5 + 0.5, 1);
                 far = float4(i.eye, 1, 0, 1);
             }
-            ENDCG
-        }
-        // the decals' cover, as the game's own decal shader has it: the texture's alpha times the colour's alpha (r: how
-        // much of the surface's colour it replaces), times the normals' strength (g); several add up as they are laid
-        // over one another. Merged ones carry both in the vertex.
-        Pass
-        {
-            Name "DECALS"
-            ZWrite Off
-            ZTest LEqual
-            Offset -1, -1
-            Cull Off
-            Blend One OneMinusSrcColor
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-            sampler2D _ThermalDecalTex;
-            struct v2f { float4 pos : SV_POSITION; float4 uv : TEXCOORD0; };
-            v2f vert(float4 vertex : POSITION, float4 uv : TEXCOORD0)
-            {
-                v2f o;
-                o.pos = UnityObjectToClipPos(vertex.xyz);
-                o.uv = uv;
-                return o;
-            }
-            float4 frag(v2f i) : SV_Target { return float4(tex2D(_ThermalDecalTex, i.uv.xy).a * i.uv.zw, 0, 0); }
-            ENDCG
-        }
-        // one drawn on its own (on a door): its own mesh, the rest given
-        Pass
-        {
-            Name "DECAL"
-            ZWrite Off
-            ZTest LEqual
-            Offset -1, -1
-            Cull Off
-            Blend One OneMinusSrcColor
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-            sampler2D _ThermalDecalTex;
-            float4 _ThermalDecalPlace, _ThermalDecalCover;
-            struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
-            v2f vert(float4 vertex : POSITION, float2 uv : TEXCOORD0)
-            {
-                v2f o;
-                o.pos = UnityObjectToClipPos(vertex.xyz);
-                o.uv = uv * _ThermalDecalPlace.xy + _ThermalDecalPlace.zw;
-                return o;
-            }
-            float4 frag(v2f i) : SV_Target { return float4(tex2D(_ThermalDecalTex, i.uv).a * _ThermalDecalCover.xy, 0, 0); }
             ENDCG
         }
         // the sights drawn late (SightLayer): the mark the engine leaves in the stencil for its lights on what it draws

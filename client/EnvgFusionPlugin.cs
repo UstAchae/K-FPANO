@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.106";
+    public const string Version = "0.2.107";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1584,7 +1584,6 @@ internal static class EnvgFusion
     // "热融合还是改成用一个镜头吧"; in 0.2.99 and 0.2.100 a camera of its own at the thermal objective drew the whole scene
     // again every frame). The surfaces' colour and normals are copied right after the G-buffer is drawn, before the game
     // paints its own decals and lights it; the depth, the people and the glass once the opaque scene is done.
-    private static readonly int DecalMaskId = Shader.PropertyToID("_EnvgDecalMask"), DecalPickId = Shader.PropertyToID("_EnvgDecalPick"), DecalWorkId = Shader.PropertyToID("_EnvgDecalWork");
     private static readonly int GlassLayerId = Shader.PropertyToID("_EnvgGlassLayer"), GlassDepthId = Shader.PropertyToID("_EnvgGlassDepth"), GlassZId = Shader.PropertyToID("_EnvgGlassZ");
     private static readonly int GlassSoftId = Shader.PropertyToID("_EnvgGlassSoft"), GlassKindId = Shader.PropertyToID("_EnvgGlassKind");
     private static readonly RenderTargetIdentifier[] GlassTargets = { new RenderTargetIdentifier(GlassLayerId), new RenderTargetIdentifier(GlassDepthId) };
@@ -1592,10 +1591,10 @@ internal static class EnvgFusion
     private static Camera? _surfaceCopyCamera;
     private static Material? _sceneMaterial;
     private static bool _sceneTried;
-    private static int _glassPass = -1, _decalPass = -1, _loneDecalPass = -1, _markPass = -1, _earlyPass = -1, _framePass = -1, _gonePass = -1;
+    private static int _glassPass = -1, _markPass = -1, _earlyPass = -1, _framePass = -1, _gonePass = -1;
     private static int _sightsLate;   // parts of the sights on the gun drawn after the copies this frame (SightLayer)
     private static readonly int EarlyZId = Shader.PropertyToID("_ThermalEarlyZ"), FrameZId = Shader.PropertyToID("_ThermalFrameZ"), SceneZId = Shader.PropertyToID("_ThermalSceneZ"), SightsGoneId = Shader.PropertyToID("_ThermalSightsGone");
-    private static int _loggedGlass, _loggedDecals, _sceneLogs;
+    private static int _loggedGlass, _sceneLogs;
     private static Camera? _motionCamera;
 
     private static bool SceneMaterial()
@@ -1608,23 +1607,23 @@ internal static class EnvgFusion
             {
                 _sceneMaterial = new Material(shader) { hideFlags = HideFlags.DontSave };
                 _glassPass = _sceneMaterial.FindPass("GLASS");
-                _decalPass = _sceneMaterial.FindPass("DECALS");
-                _loneDecalPass = _sceneMaterial.FindPass("DECAL");
                 _markPass = _sceneMaterial.FindPass("SIGHT MARK");
                 _earlyPass = _sceneMaterial.FindPass("EARLY DEPTH");
                 _framePass = _sceneMaterial.FindPass("FRAME DEPTH");
                 _gonePass = _sceneMaterial.FindPass("SIGHT GONE");
             }
-            if (_glassPass < 0 || _decalPass < 0 || _loneDecalPass < 0)
+            if (_glassPass < 0)
             {
                 _sceneMaterial = null;
-                EnvgFusionPlugin.Log?.LogWarning("F-PANO: the glass and decal shader is missing: windows see-through and wall paint shown in the thermal picture");
+                EnvgFusionPlugin.Log?.LogWarning("F-PANO: the glass shader is missing: windows see-through in the thermal picture");
             }
         }
         return _sceneMaterial != null;
     }
 
-    // the surfaces' colour and normals, with what is painted on them (decals) left out and filled from around it
+    // the surfaces' colour and normals, as the frame has them, the paint on the walls (graffiti, signs) with them: left
+    // out and filled from around it, the fill ran across surfaces and lay as blurred shadows along the walls (the user's,
+    // 2026-12-19: "那就不要刻意抹掉")
     private static void CopySurfaces(Camera main, RenderTexture normals, RenderTexture albedo, Vector2 jitter)
     {
         // (put last among the camera's own at this point every frame: the game draws its far trees' stand-ins there too)
@@ -1635,39 +1634,12 @@ internal static class EnvgFusion
         _surfaceCopyCamera = main;
         CommandBuffer cb = _surfaceCopy;
         cb.Clear();
-        int decals = 0;
-        bool masks = SceneMaterial();
-        if (masks)
-        {
-            cb.GetTemporaryRT(DecalMaskId, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.RG16);
-            cb.SetRenderTarget(DecalMaskId, BuiltinRenderTextureType.CameraTarget);
-            cb.ClearRenderTarget(false, true, Color.clear);
-            decals = ThermalScene.DrawDecals(cb, _sceneMaterial!, _decalPass, _loneDecalPass);
-        }
         SourceIn(cb, normals, jitter);
-        if (decals > 0)
-        {
-            cb.SetGlobalTexture(DecalMaskId, DecalMaskId);
-            var work = new RenderTextureDescriptor(normals.width, normals.height, RenderTextureFormat.ARGBHalf, 0) { useMipMap = true, autoGenerateMips = false };
-            cb.GetTemporaryRT(DecalWorkId, work, FilterMode.Trilinear);
-            CopyPainted(cb, BuiltinRenderTextureType.GBuffer0, albedo, new Vector4(1f, 0f, 0f, 0f));
-            // (the normals only say where there is a surface, unless the shapes' outlines are on: paint doesn't change that)
-            if ((EnvgFusionPlugin.GeometryEdges?.Value ?? 0f) > 0f)
-                CopyPainted(cb, BuiltinRenderTextureType.GBuffer2, normals, new Vector4(0f, 1f, 0f, 0f));
-            else
-                cb.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
-            cb.ReleaseTemporaryRT(DecalWorkId);
-        }
-        else
-        {
-            cb.Blit(BuiltinRenderTextureType.GBuffer0, albedo, Material, 25);
-            cb.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
-        }
-        if (masks)
-            cb.ReleaseTemporaryRT(DecalMaskId);
+        cb.Blit(BuiltinRenderTextureType.GBuffer0, albedo, Material, 25);
+        cb.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
         // the glass faces of the sights on the gun, now that the thermal picture has the surfaces, the people and the depth behind them
         _sightsLate = 0;
-        if (masks && _markPass >= 0)
+        if (SceneMaterial() && _markPass >= 0)
         {
             EFT.Player? player = Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ? Comfort.Common.Singleton<EFT.GameWorld>.Instance.MainPlayer : null;
             _sightsLate = SightLayer.Frame(player);
@@ -1681,20 +1653,6 @@ internal static class EnvgFusion
             SightLayer.Draw(cb, _sceneMaterial!, _markPass);
         }
         cb.SetGlobalVector(JitterId, Vector4.zero);
-        if (decals > _loggedDecals && _sceneLogs < 4)
-        {
-            _loggedDecals = Mathf.Max(decals, 8) * 2;
-            _sceneLogs++;
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO: wall paint left out of the thermal picture with " + decals + " draw(s)");
-        }
-    }
-
-    private static void CopyPainted(CommandBuffer cb, BuiltinRenderTextureType from, RenderTexture to, Vector4 pick)
-    {
-        cb.SetGlobalVector(DecalPickId, pick);
-        cb.Blit(from, DecalWorkId, Material, 41);
-        cb.GenerateMips(DecalWorkId);
-        cb.Blit(DecalWorkId, to, Material, 42);
     }
 
     // where the copies read the frame: through the thermal picture's crop, from this frame's sub-pixel offset, a sensor
@@ -1732,17 +1690,17 @@ internal static class EnvgFusion
             cb.GetTemporaryRT(GlassSoftId, normals.width, normals.height, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
             cb.Blit(GlassLayerId, GlassSoftId, Material, 25);
             cb.SetGlobalVector(GlassKindId, new Vector4(0f, 0.4f, 0f, 0f));
-            cb.Blit(GlassSoftId, albedo, Material, 43);
+            cb.Blit(GlassSoftId, albedo, Material, 41);
             cb.SetGlobalVector(GlassKindId, new Vector4(1f, 0f, 0f, 0f));
-            cb.Blit(GlassSoftId, normals, Material, 43);
+            cb.Blit(GlassSoftId, normals, Material, 41);
             cb.SetGlobalVector(GlassKindId, new Vector4(3f, 0f, 0f, 0f));
-            if (BodyMask != null) cb.Blit(GlassSoftId, BodyMask, Material, 43);
-            if (GrassMask != null) cb.Blit(GlassSoftId, GrassMask, Material, 43);
+            if (BodyMask != null) cb.Blit(GlassSoftId, BodyMask, Material, 41);
+            if (GrassMask != null) cb.Blit(GlassSoftId, GrassMask, Material, 41);
             cb.ReleaseTemporaryRT(GlassSoftId);
             cb.GetTemporaryRT(GlassSoftId, normals.width, normals.height, 0, FilterMode.Bilinear, RenderTextureFormat.RGFloat);
             cb.Blit(GlassDepthId, GlassSoftId, Material, 25);
             cb.SetGlobalVector(GlassKindId, new Vector4(2f, 0f, 0f, 0f));
-            cb.Blit(GlassSoftId, depth, Material, 43);
+            cb.Blit(GlassSoftId, depth, Material, 41);
             cb.ReleaseTemporaryRT(GlassSoftId);
         }
         cb.ReleaseTemporaryRT(GlassLayerId);

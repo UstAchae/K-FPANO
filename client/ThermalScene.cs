@@ -7,13 +7,10 @@ using UnityEngine.SceneManagement;
 namespace EnvgFusion;
 
 // What the thermal picture must show differently from the eye's own frame it is made from (the user's, 2026-11-26: "我只要挡住
-// 玻璃，不画墙壁上的涂鸦和字"): long-wave infrared does not pass window glass, and paint on a wall is the wall's own temperature.
-// The scene is drawn once, by the main camera, with the glass see-through and the paint on the walls; only the thermal
+// 玻璃"): long-wave infrared does not pass window glass. (The paint on the walls was left out too until the user took that
+// back, 2026-12-19: see the plugin's CopySurfaces.)
+// The scene is drawn once, by the main camera, with the glass see-through; only the thermal
 // picture's copies of that frame are changed (nothing of the game's own picture):
-// - decals (the game's "Deferred Decal Of God" renderers: graffiti, signs, stains): where they lie, and how strongly they
-//   cover (their texture's alpha, the material's colour's alpha, its normals' strength: read from the game's own shader),
-//   is drawn into a mask; the copies of the surfaces' colour and normals leave those places out and fill them from the
-//   surface around (the shader's passes 36 and 37);
 // - window glass (materials whose shader the T-7 shows solid, see SolidForThermal; the WindowsManager switches
 //   single-material windows off and draws them itself) is drawn by its mesh into a layer of its own, against the frame's
 //   depth, and laid over the copies as an even surface.
@@ -77,8 +74,6 @@ internal static class ThermalScene
     private sealed class MeshData
     {
         public Vector3[]? Vertices;
-        public Vector2[]? Uv;    // (for the decals only)
-        public bool UvTried;
         public int[]? Indices;   // the whole index buffer (read back), or null where the mesh gives them per sub-mesh
         public bool Ok;
     }
@@ -144,237 +139,6 @@ internal static class ThermalScene
             data.Ok = false;
         }
         return data;
-    }
-
-    private static Vector2[]? ReadUv(Mesh mesh, MeshData data)
-    {
-        if (data.UvTried)
-            return data.Uv;
-        data.UvTried = true;
-        try
-        {
-            if (mesh.isReadable)
-            {
-                Vector2[] uv = mesh.uv;
-                if (data.Vertices != null && uv.Length == data.Vertices.Length)
-                    data.Uv = uv;
-                return data.Uv;
-            }
-            int stream = mesh.GetVertexAttributeStream(VertexAttribute.TexCoord0);
-            if (stream < 0 || mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) < 2)
-                return null;
-            int offset = mesh.GetVertexAttributeOffset(VertexAttribute.TexCoord0);
-            VertexAttributeFormat format = mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord0);
-            if (format != VertexAttributeFormat.Float32 && format != VertexAttributeFormat.Float16)
-                return null;
-            using (GraphicsBuffer vb = mesh.GetVertexBuffer(stream))
-            {
-                if (vb == null)
-                    return null;
-                int stride = vb.stride, count = vb.count;
-                var bytes = new byte[stride * count];
-                vb.GetData(bytes);
-                var uv = new Vector2[count];
-                for (int i = 0, at = offset; i < count; i++, at += stride)
-                    uv[i] = format == VertexAttributeFormat.Float32
-                        ? new Vector2(System.BitConverter.ToSingle(bytes, at), System.BitConverter.ToSingle(bytes, at + 4))
-                        : new Vector2(Mathf.HalfToFloat(System.BitConverter.ToUInt16(bytes, at)), Mathf.HalfToFloat(System.BitConverter.ToUInt16(bytes, at + 2)));
-                data.Uv = uv;
-            }
-        }
-        catch (System.Exception)
-        {
-            data.Uv = null;
-        }
-        return data.Uv;
-    }
-
-    // ---- the decals: those that stand still merged per scene, block of the map and texture ----
-    // (Customs, 2026-12-19: 14829 decals, 4784 of them in view, but some thirty materials and a dozen textures a scene)
-    private const float DecalBlockSize = 64f, DecalReach = 250f, DecalNear = 60f;
-    private static readonly HashSet<string> PaintShaders = new HashSet<string>
-    {
-        "Decal/Ultra Deferred Decal Of God 3000",
-        "Decal/Ultra Deferred Decal Of God 3000 Dissolve",
-    };
-    private sealed class DecalBlock
-    {
-        public int Scene;
-        public long Place;
-        public Texture Texture = null!;
-        public List<Vector3>? Vertices = new List<Vector3>();
-        public List<Vector4>? Uv = new List<Vector4>();   // xy: the texture's, z: cover of the colour, w: of the normals
-        public List<int>? Indices = new List<int>();
-        public Mesh? Mesh;
-        public Bounds Bounds;
-    }
-    private struct LoneDecal   // on something that moves (a door), or its mesh could not be read: drawn on its own, near only
-    {
-        public Renderer Renderer;
-        public int Sub;
-        public Texture Texture;
-        public Vector4 Place;   // the texture's scale and offset
-        public Vector4 Cover;
-        public Bounds Near;
-        public bool Free;
-    }
-    private static readonly Dictionary<(int, long, Texture), DecalBlock> _decalBlocks = new Dictionary<(int, long, Texture), DecalBlock>();
-    private static readonly List<DecalBlock> _decalList = new List<DecalBlock>();
-    private static readonly List<LoneDecal> _loneDecals = new List<LoneDecal>();
-    private static readonly System.Predicate<LoneDecal> LoneGone = d => d.Renderer == null;
-    private static readonly Dictionary<int, int> _decalVertex = new Dictionary<int, int>();
-    private static bool _decalsToBuild;
-    private static int _decalsMerged;
-    private static readonly int MainTexId = Shader.PropertyToID("_MainTex"), ColorId = Shader.PropertyToID("_Color"), NormalIntensityId = Shader.PropertyToID("_NormalIntensity");
-    private static readonly int DecalTexId = Shader.PropertyToID("_ThermalDecalTex"), DecalPlaceId = Shader.PropertyToID("_ThermalDecalPlace"), DecalCoverId = Shader.PropertyToID("_ThermalDecalCover");
-
-    // one decal (a renderer's material): false where it leaves nothing to take out
-    private static bool AddDecal(Renderer r, int sub, Material m, int scene)
-    {
-        float colour = m.HasProperty(ColorId) ? Mathf.Clamp01(m.GetColor(ColorId).a) : 1f;
-        float normals = m.HasProperty(NormalIntensityId) ? Mathf.Clamp01(m.GetFloat(NormalIntensityId)) : 0f;
-        if (colour < 0.02f && normals < 0.02f)
-            return false;
-        Texture? texture = m.HasProperty(MainTexId) ? m.GetTexture(MainTexId) : null;
-        if (texture == null)
-            return false;   // (no texture: white, alpha 1 all over; the game has none such)
-        Vector2 scale = m.GetTextureScale(MainTexId), offset = m.GetTextureOffset(MainTexId);
-        var place = new Vector4(scale.x, scale.y, offset.x, offset.y);
-        Bounds where = r.bounds;
-        bool still = r.isPartOfStaticBatch || r.gameObject.isStatic || Still(r.transform);
-        if (still && r.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null)
-        {
-            Mesh mesh = filter.sharedMesh;
-            int at = r.isPartOfStaticBatch ? ((MeshRenderer)r).subMeshStartIndex + sub : sub;
-            long block = ((long)Mathf.FloorToInt(where.center.x / DecalBlockSize) * 1000003L) + Mathf.FloorToInt(where.center.z / DecalBlockSize);
-            var key = (scene, block, texture);
-            if (!_decalBlocks.TryGetValue(key, out DecalBlock? into))
-                into = new DecalBlock { Scene = scene, Place = block, Texture = texture };
-            if (at < mesh.subMeshCount && into.Vertices != null
-                && Merge(mesh, at, r.isPartOfStaticBatch ? Matrix4x4.identity : r.localToWorldMatrix, where, into, place, colour, normals))
-            {
-                if (!_decalBlocks.ContainsKey(key))
-                {
-                    _decalBlocks[key] = into;
-                    _decalList.Add(into);
-                }
-                _decalsToBuild = true;
-                _decalsMerged++;
-                return true;
-            }
-        }
-        Rigidbody body = r.GetComponentInParent<Rigidbody>(true);
-        Bounds near = where;
-        near.Expand(4f);
-        _loneDecals.Add(new LoneDecal { Renderer = r, Sub = sub, Texture = texture, Place = place, Cover = new Vector4(colour, normals, 0f, 0f), Near = near, Free = body != null && !body.isKinematic });
-        return true;
-    }
-
-    private static bool Merge(Mesh mesh, int sub, Matrix4x4 toWorld, Bounds where, DecalBlock into, Vector4 place, float colour, float normals)
-    {
-        MeshData data = Read(mesh);
-        if (!data.Ok || data.Vertices == null)
-            return false;
-        Vector2[]? uv = ReadUv(mesh, data);
-        SubMeshDescriptor d = mesh.GetSubMesh(sub);
-        if (uv == null || d.topology != MeshTopology.Triangles || d.indexCount < 3)
-            return false;
-        int[] indices = data.Indices ?? mesh.GetIndices(sub, true);
-        int first = data.Indices != null ? d.indexStart : 0, add = data.Indices != null ? d.baseVertex : 0, count = d.indexCount - d.indexCount % 3;
-        if (first + count > indices.Length)
-            return false;
-        const float slack = 0.1f;
-        Vector3 lo = where.min - new Vector3(slack, slack, slack), hi = where.max + new Vector3(slack, slack, slack);
-        List<Vector3> vertices = into.Vertices!;
-        List<Vector4> uvs = into.Uv!;
-        List<int> triangles = into.Indices!;
-        int vertexBefore = vertices.Count, indexBefore = triangles.Count;
-        _decalVertex.Clear();
-        for (int i = 0; i < count; i++)
-        {
-            int v = indices[first + i] + add;
-            if (!_decalVertex.TryGetValue(v, out int mine))
-            {
-                bool right = v >= 0 && v < data.Vertices.Length && v < uv.Length;
-                Vector3 p = right ? toWorld.MultiplyPoint3x4(data.Vertices[v]) : Vector3.zero;
-                // (read right: it lies where the renderer says it is, to 10 cm)
-                if (!right || p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z)
-                {
-                    vertices.RemoveRange(vertexBefore, vertices.Count - vertexBefore);
-                    uvs.RemoveRange(vertexBefore, uvs.Count - vertexBefore);
-                    triangles.RemoveRange(indexBefore, triangles.Count - indexBefore);
-                    return false;
-                }
-                mine = vertices.Count;
-                _decalVertex[v] = mine;
-                vertices.Add(p);
-                uvs.Add(new Vector4(uv[v].x * place.x + place.z, uv[v].y * place.y + place.w, colour, normals));
-            }
-            triangles.Add(mine);
-        }
-        return true;
-    }
-
-    private static void BuildDecals()
-    {
-        if (!_decalsToBuild)
-            return;
-        _decalsToBuild = false;
-        int built = 0;
-        foreach (DecalBlock block in _decalList)
-        {
-            if (block.Vertices == null)
-                continue;
-            var mesh = new Mesh { name = "Justachae thermal decals, merged", indexFormat = block.Vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-            mesh.SetVertices(block.Vertices);
-            mesh.SetUVs(0, block.Uv);
-            mesh.SetTriangles(block.Indices, 0, true);
-            block.Bounds = mesh.bounds;
-            mesh.UploadMeshData(true);   // (never changed again: no copy kept beside the graphics card's)
-            block.Mesh = mesh;
-            block.Vertices = null;
-            block.Uv = null;
-            block.Indices = null;
-            built++;
-        }
-        if (built >= 8)
-            Note?.Invoke("thermal decals: " + _decalsMerged + " still ones merged into " + _decalList.Count + " meshes, " + _loneDecals.Count + " drawn on their own (they can move, or could not be read)");
-    }
-
-    // how strongly the decals in the thermal picture's view cover the surfaces' colour (r) and normals (g), drawn into the
-    // target bound, against the depth bound
-    internal static int DrawDecals(CommandBuffer cb, Material material, int merged, int lone)
-    {
-        BuildDecals();
-        int n = 0;
-        foreach (DecalBlock block in _decalList)
-        {
-            if (block.Mesh == null || block.Texture == null || block.Bounds.SqrDistance(_at) > DecalReach * DecalReach || !GeometryUtility.TestPlanesAABB(_planes, block.Bounds))
-                continue;
-            cb.SetGlobalTexture(DecalTexId, block.Texture);
-            cb.DrawMesh(block.Mesh, Matrix4x4.identity, material, 0, merged);
-            n++;
-        }
-        foreach (LoneDecal d in _loneDecals)
-        {
-            if (!d.Free && (d.Near.SqrDistance(_at) > DecalNear * DecalNear || !GeometryUtility.TestPlanesAABB(_planes, d.Near)))
-                continue;
-            Renderer r = d.Renderer;
-            if (r == null || d.Texture == null || !r.enabled || !r.gameObject.activeInHierarchy)
-                continue;
-            if (d.Free)
-            {
-                Bounds b = r.bounds;
-                if (b.SqrDistance(_at) > DecalNear * DecalNear || !GeometryUtility.TestPlanesAABB(_planes, b))
-                    continue;
-            }
-            cb.SetGlobalTexture(DecalTexId, d.Texture);
-            cb.SetGlobalVector(DecalPlaceId, d.Place);
-            cb.SetGlobalVector(DecalCoverId, d.Cover);
-            cb.DrawRenderer(r, material, d.Sub, lone);
-            n++;
-        }
-        return n;
     }
 
     private static bool Still(Transform t)
@@ -535,8 +299,6 @@ internal static class ThermalScene
             return;
         if (_blocksDirty)
             BuildDirty();
-        if (_decalsToBuild)
-            BuildDecals();
     }
 
     // A window the game has broken: what is still stuck in its frame, as the game's own CombineStuckPieces makes it
@@ -628,21 +390,6 @@ internal static class ThermalScene
     // a scene left: what is gone is dropped everywhere, its blocks made again from what is left
     private static void Forget(int scene)
     {
-        for (int k = _decalList.Count - 1; k >= 0; k--)
-        {
-            DecalBlock block = _decalList[k];
-            if (block.Scene != scene)
-                continue;
-            if (block.Mesh != null)
-                Object.Destroy(block.Mesh);
-            _decalList.RemoveAt(k);
-        }
-        _decalBlocks.Clear();
-        foreach (DecalBlock block in _decalList)
-            if (block.Vertices != null)   // (still being gathered: kept findable)
-                _decalBlocks[(block.Scene, block.Place, block.Texture)] = block;
-        _loneDecals.RemoveAll(LoneGone);
-        _decalsMerged = 0;
         Glass.RemoveAll(GlassGone);
         _single.RemoveAll(GlassGone);
         _broken.RemoveAll(GlassGone);
@@ -705,7 +452,7 @@ internal static class ThermalScene
     {
         if (!scene.IsValid() || !scene.isLoaded)
             return;
-        int decals = 0, glass = 0;
+        int glass = 0;
         try
         {
             foreach (GameObject root in scene.GetRootGameObjects())
@@ -724,8 +471,6 @@ internal static class ThermalScene
                     {
                         Material m = _materials[sub];
                         string shader = m != null && m.shader != null ? m.shader.name : "";
-                        if (m != null && r is MeshRenderer && PaintShaders.Contains(shader) && AddDecal(r, sub, m, scene.handle))
-                            decals++;
                         if (r is MeshRenderer && m != null && SolidForThermal.Contains(shader))
                         {
                             // (by its mesh: for the WindowsManager's windows the game has switched the renderer off)
@@ -785,10 +530,10 @@ internal static class ThermalScene
         _found.Clear();
         _materials.Clear();
         _meshData.Clear();
-        if (_blocksDirty || _decalsToBuild)
+        if (_blocksDirty)
             _buildAfter = Time.unscaledTime + 1f;
-        if (decals > 0 || glass > 0)
-            Note?.Invoke("thermal scene " + scene.name + ": " + decals + " decal(s) left out of the thermal picture, " + glass + " window glass part(s) drawn solid in it (" + (_decalsMerged + _loneDecals.Count) + " and " + Glass.Count + " in all)");
+        if (glass > 0)
+            Note?.Invoke("thermal scene " + scene.name + ": " + glass + " window glass part(s) drawn solid in the thermal picture (" + Glass.Count + " in all)");
     }
 
     // where the thermal picture looks this frame (its own rectangle of the screen): what is outside it is not drawn
