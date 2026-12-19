@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.101";
+    public const string Version = "0.2.102";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -119,8 +119,10 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         I2Noise = Config.Bind(Advanced, "夜视噪点", 0f,
             new ConfigDescription("白磷夜视的散粒噪声。0 是没有。", new AcceptableValueRange<float>(0f, 3f), advanced));
         Camera.onPreRender += EnvgFusion.OnPreRender;
+        Camera.onPostRender += EnvgFusion.OnPostRender;
         EnvgChain.Note = text => Log?.LogInfo(text);
         ThermalScene.Note = text => Log?.LogInfo(text);
+        SightLayer.Note = text => Log?.LogInfo("F-PANO: " + text);
         ThermalScene.Hook();
         var harmony = new Harmony(Guid);
         MethodInfo? final = AccessTools.Method(typeof(SSAAImpl), "OnRenderImage");
@@ -1133,11 +1135,13 @@ internal static class EnvgFusion
         _motionCopy?.Clear();
         _grassMaskCb?.Clear();
         _surfaceCopy?.Clear();
+        SightLayer.Drop();
 
     }
 
     private static void Release()
     {
+        SightLayer.Drop();
         if (_surfaceCopy != null && _surfaceCopyCamera != null)
             _surfaceCopyCamera.RemoveCommandBuffer(CameraEvent.AfterGBuffer, _surfaceCopy);
         _surfaceCopy?.Release();
@@ -1244,6 +1248,7 @@ internal static class EnvgFusion
         {
             _mainCopy.Clear();
             _surfaceCopy?.Clear();
+            SightLayer.Drop();
         }
         if (!Active || camera != _main || _main == null || Material == null)
             return;
@@ -1252,6 +1257,7 @@ internal static class EnvgFusion
             _mainCopy?.Clear();
             _surfaceCopy?.Clear();
             _motionCopy?.Clear();
+            SightLayer.Drop();
             return;
         }
         try
@@ -1262,6 +1268,13 @@ internal static class EnvgFusion
         {
             EnvgFusionPlugin.Log?.LogWarning("F-PANO thermal render failed: " + e);
         }
+    }
+
+    // (the sights on the gun are the game's own again for the other cameras)
+    internal static void OnPostRender(Camera camera)
+    {
+        if (camera == _main)
+            SightLayer.End();
     }
 
     private static void RenderThermal(Camera main)
@@ -1572,7 +1585,9 @@ internal static class EnvgFusion
     private static Camera? _surfaceCopyCamera;
     private static Material? _sceneMaterial;
     private static bool _sceneTried;
-    private static int _glassPass = -1, _decalPass = -1, _loneDecalPass = -1;
+    private static int _glassPass = -1, _decalPass = -1, _loneDecalPass = -1, _markPass = -1, _earlyPass = -1, _framePass = -1, _gonePass = -1;
+    private static int _sightsLate;   // parts of the sights on the gun drawn after the copies this frame (SightLayer)
+    private static readonly int EarlyZId = Shader.PropertyToID("_ThermalEarlyZ"), FrameZId = Shader.PropertyToID("_ThermalFrameZ"), SceneZId = Shader.PropertyToID("_ThermalSceneZ"), SightsGoneId = Shader.PropertyToID("_ThermalSightsGone");
     private static int _loggedGlass, _loggedDecals, _sceneLogs;
     private static Camera? _motionCamera;
 
@@ -1588,6 +1603,10 @@ internal static class EnvgFusion
                 _glassPass = _sceneMaterial.FindPass("GLASS");
                 _decalPass = _sceneMaterial.FindPass("DECALS");
                 _loneDecalPass = _sceneMaterial.FindPass("DECAL");
+                _markPass = _sceneMaterial.FindPass("SIGHT MARK");
+                _earlyPass = _sceneMaterial.FindPass("EARLY DEPTH");
+                _framePass = _sceneMaterial.FindPass("FRAME DEPTH");
+                _gonePass = _sceneMaterial.FindPass("SIGHT GONE");
             }
             if (_glassPass < 0 || _decalPass < 0 || _loneDecalPass < 0)
             {
@@ -1635,6 +1654,21 @@ internal static class EnvgFusion
         }
         if (masks)
             cb.ReleaseTemporaryRT(DecalMaskId);
+        // the sights on the gun, now that the thermal picture has the surfaces, the people and the depth behind them
+        _sightsLate = 0;
+        if (masks && _markPass >= 0)
+        {
+            EFT.Player? player = Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ? Comfort.Common.Singleton<EFT.GameWorld>.Instance.MainPlayer : null;
+            _sightsLate = SightLayer.Frame(player);
+        }
+        if (_sightsLate > 0)
+        {
+            DrawBodies(cb);
+            cb.GetTemporaryRT(EarlyZId, -1, -1, 0, FilterMode.Point, RenderTextureFormat.RFloat);
+            cb.SetGlobalTexture(FrameZId, BuiltinRenderTextureType.CameraTarget, RenderTextureSubElement.Depth);
+            cb.Blit(Texture2D.blackTexture, EarlyZId, _sceneMaterial, _earlyPass);
+            SightLayer.Draw(cb, _sceneMaterial!, _markPass);
+        }
         cb.SetGlobalVector(JitterId, Vector4.zero);
         if (decals > _loggedDecals && _sceneLogs < 4)
         {
@@ -1677,6 +1711,8 @@ internal static class EnvgFusion
         try { lens = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.CurrentOpticSight?.LensRenderer; } catch (System.Exception) { }
         if (lens != null && lens.enabled && lens.gameObject.activeInHierarchy)
         {
+            // (where the eye sees the lens, not through the sight's housing)
+            cb.SetGlobalFloat(SightsGoneId, 0f);
             cb.DrawRenderer(lens, _sceneMaterial, 0, _glassPass);
             drawn++;
         }
@@ -1721,10 +1757,28 @@ internal static class EnvgFusion
             _mainCopyCamera = main;
         }
         _mainCopy.Clear();
+        _mainCopy.SetGlobalFloat(SightsGoneId, 0f);
+        if (_sightsLate > 0)
+        {
+            // the frame's depth, where the sights stand what it was before them
+            _mainCopy.GetTemporaryRT(SceneZId, -1, -1, 0, FilterMode.Point, RenderTextureFormat.RFloat);
+            _mainCopy.Blit(Texture2D.blackTexture, SceneZId, _sceneMaterial, _framePass);
+            _mainCopy.SetGlobalTexture(EarlyZId, EarlyZId);
+            SightLayer.DrawShape(_mainCopy, _sceneMaterial!, _gonePass);
+            _mainCopy.SetGlobalTexture(SceneZId, SceneZId);
+            _mainCopy.SetGlobalFloat(SightsGoneId, 1f);
+        }
         SourceIn(_mainCopy, normals, jitter);
         _mainCopy.Blit(normals, depth, Material, 12);
-        DrawBodies(_mainCopy);
+        if (_sightsLate == 0)
+            DrawBodies(_mainCopy);
         LayGlass(_mainCopy, normals, depth, albedo);
+        _mainCopy.SetGlobalFloat(SightsGoneId, 0f);
+        if (_sightsLate > 0)
+        {
+            _mainCopy.ReleaseTemporaryRT(SceneZId);
+            _mainCopy.ReleaseTemporaryRT(EarlyZId);
+        }
         _mainCopy.SetGlobalVector(JitterId, Vector4.zero);
 
         // the motion of people: the main camera's own vectors, through the crop

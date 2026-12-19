@@ -711,6 +711,8 @@ Shader "Justachae/FPANO/Outline"
             #pragma vertex vert
             #pragma fragment fragDepth
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
+            sampler2D_float _ThermalSceneZ;
+            float _ThermalSightsGone;   // 1: the frame's depth without the sights on the gun (SightLayer)
             float4 _EnvgJitter;   // xy: where this frame's sub-pixel offset put the picture (uv)
             float4 _EnvgFootprint; // xy: one sensor pixel (uv): its area is averaged
             float4 fragDepth(v2f i) : SV_Target
@@ -723,7 +725,8 @@ Shader "Justachae/FPANO/Outline"
                 [unroll] for (int y = 0; y < 4; y++)
                     [unroll] for (int x = 0; x < 4; x++)
                     {
-                        float v = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, toScreen(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * _EnvgFootprint.xy));
+                        float2 at = toScreen(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * _EnvgFootprint.xy;
+                        float v = LinearEyeDepth(_ThermalSightsGone > 0.5 ? tex2Dlod(_ThermalSceneZ, float4(at, 0, 0)).r : tex2Dlod(_CameraDepthTexture, float4(at, 0, 0)).r);
                         s[y * 4 + x] = v;
                         sd += v;
                         sx += v * (x - 1.5);
