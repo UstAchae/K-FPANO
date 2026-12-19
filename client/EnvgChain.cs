@@ -542,8 +542,18 @@ internal static class EnvgChain
             Free(ref texture);
             texture = new RenderTexture(width, height, 0, format) { name = name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             texture.Create();
+            Blank(texture);
         }
         return texture;
+    }
+
+    // a new texture holds whatever was last in that piece of the card's memory, an old picture for one: emptied
+    internal static void Blank(RenderTexture texture)
+    {
+        RenderTexture was = RenderTexture.active;
+        RenderTexture.active = texture;
+        GL.Clear(true, true, Color.clear);
+        RenderTexture.active = was;
     }
 
     private static void Free(ref RenderTexture? texture)
