@@ -69,7 +69,7 @@ public static class EnvgMotionTest
             GrassMask = New(RenderTextureFormat.RHalf), Foliage = New(RenderTextureFormat.ARGBHalf), HistoryB = New(RenderTextureFormat.ARGBHalf), Blurred = New(RenderTextureFormat.ARGBHalf),
             Surround = New(RenderTextureFormat.ARGBHalf), Across = New(RenderTextureFormat.ARGBHalf), Edges = New(RenderTextureFormat.RHalf), Presence = New(RenderTextureFormat.ARGBHalf),
             Density = New(RenderTextureFormat.ARGBHalf), Glow = New(RenderTextureFormat.ARGBHalf), LocalSquare = New(RenderTextureFormat.ARGBFloat), LocalMoments = New(RenderTextureFormat.ARGBFloat),
-            Ridge = New(RenderTextureFormat.ARGBHalf), LitSoft = New(RenderTextureFormat.ARGBHalf), AlbedoSoft = New(RenderTextureFormat.ARGBHalf),
+            Ridge = New(RenderTextureFormat.ARGBHalf), AlbedoSoft = New(RenderTextureFormat.ARGBHalf),
             Motion = New(RenderTextureFormat.RGHalf), EdgeHistA = New(RenderTextureFormat.RHalf), EdgeHistB = New(RenderTextureFormat.RHalf),
             Width = W, Height = H, Oversample = 1, MotionReady = true, Temporal = EdgeT, HeatTemporal = HeatT,
             Tan = new Vector2(TanX, TanY), CamToWorld = Matrix4x4.identity, DeltaTime = 1f / 60f,
@@ -100,7 +100,7 @@ public static class EnvgMotionTest
         }
         Fill(ref nRt, normals, RenderTextureFormat.ARGB32);
         Fill(ref sRt, spec, RenderTextureFormat.ARGB32);
-        t.Normals = nRt; t.Specular = sRt;
+        t.Normals = nRt;
 
         float offset = 0f, yawWas = 0f;
         double stillLines = 0, turnLines = 0, stillFlicker = 0, turnFlicker = 0;

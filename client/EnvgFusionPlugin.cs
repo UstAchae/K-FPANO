@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.100";
+    public const string Version = "0.2.101";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -119,8 +119,6 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         I2Noise = Config.Bind(Advanced, "夜视噪点", 0f,
             new ConfigDescription("白磷夜视的散粒噪声。0 是没有。", new AcceptableValueRange<float>(0f, 3f), advanced));
         Camera.onPreRender += EnvgFusion.OnPreRender;
-        CollimatorSight.OnCollimatorEnabled += EnvgFusion.SightEnabled;
-        CollimatorSight.OnCollimatorDisabled += EnvgFusion.SightDisabled;
         EnvgChain.Note = text => Log?.LogInfo(text);
         ThermalScene.Note = text => Log?.LogInfo(text);
         ThermalScene.Hook();
@@ -212,7 +210,7 @@ internal static class EnvgFusion
     private static Shader? _shader;
     private static bool _bundleTried;
     internal static Material? Material;
-    internal static RenderTexture? Picture, Normals, Depth, Albedo, Specular, Heat2x, Seams, GeoSource, GeoAcross, GeoNear, GeoFar, HistoryA, HistoryB, Across, Blurred, Surround, Edges, Presence, Density, Glow, LocalSquare, LocalMoments, Ridge, LitSoft, AlbedoSoft, Motion, EdgeHistA, EdgeHistB, BodyMask, NormalsSoft, Foliage, HeatBase, GrassMask;
+    internal static RenderTexture? Picture, Normals, Depth, Albedo, Heat2x, Seams, GeoSource, GeoAcross, GeoNear, GeoFar, HistoryA, HistoryB, Across, Blurred, Surround, Edges, Presence, Density, Glow, LocalSquare, LocalMoments, Ridge, AlbedoSoft, Motion, EdgeHistA, EdgeHistB, BodyMask, NormalsSoft, Foliage, HeatBase, GrassMask;
     private static Matrix4x4 _camToWorld = Matrix4x4.identity;
     private static Matrix4x4 _prevWorldToCam = Matrix4x4.identity;
     private static Vector2 _prevTan = Vector2.one;
@@ -240,7 +238,6 @@ internal static class EnvgFusion
     private static bool _loggedMain;
     private static readonly int JitterId = Shader.PropertyToID("_EnvgJitter");
     private static readonly int FootprintId = Shader.PropertyToID("_EnvgFootprint");
-    private static readonly int SrcCropId = Shader.PropertyToID("_EnvgSrcCrop");
     private static readonly int CropId = Shader.PropertyToID("_EnvgCrop"), CropPrevId = Shader.PropertyToID("_EnvgCropPrev");
 
     // The part of the screen the thermal picture is worked out for. Over the screen, all of it. In K-3PS-C's
@@ -312,7 +309,6 @@ internal static class EnvgFusion
         int y = Mathf.Clamp(Mathf.RoundToInt((f.y - halfH) * fullHeight), 0, fullHeight - h);
         return new Vector4((float)x / fullWidth, (float)y / fullHeight, (float)w / fullWidth, (float)h / fullHeight);
     }
-    private static readonly int LitSoftId = Shader.PropertyToID("_EnvgLitSoft");
     private static readonly int MotionId = Shader.PropertyToID("_EnvgMotion");
     private static readonly int EdgeHistoryId = Shader.PropertyToID("_EnvgEdgeHistory");
     private static readonly int TemporalId = Shader.PropertyToID("_EnvgTemporal");
@@ -438,7 +434,6 @@ internal static class EnvgFusion
     private static readonly int SurroundId = Shader.PropertyToID("_EnvgSurround");
     private static readonly int DepthId = Shader.PropertyToID("_EnvgDepth");
     private static readonly int AlbedoId = Shader.PropertyToID("_EnvgAlbedo");
-    private static readonly int SpecularId = Shader.PropertyToID("_EnvgSpecular");
     private static readonly int ThermoId = Shader.PropertyToID("_EnvgThermo");
     private static readonly int Thermo2Id = Shader.PropertyToID("_EnvgThermo2");
     private static readonly int DensityId = Shader.PropertyToID("_EnvgDensity");
@@ -542,11 +537,11 @@ internal static class EnvgFusion
     private static EnvgChainInput ChainInput(int width, int height)
     {
         EnvgChainInput t = _chain;
-        t.Picture = Picture; t.Normals = Normals; t.Depth = Depth; t.Albedo = Albedo; t.Specular = Specular; t.Body = BodyMask;
+        t.Picture = Picture; t.Normals = Normals; t.Depth = Depth; t.Albedo = Albedo; t.Body = BodyMask;
         t.Heat2x = Heat2x; t.Seams = Seams; t.GeoSource = GeoSource; t.GeoAcross = GeoAcross; t.GeoNear = GeoNear; t.GeoFar = GeoFar; t.NormalsSoft = NormalsSoft; t.Foliage = Foliage; t.HeatBase = HeatBase; t.GrassMask = GrassMask;
         t.HistoryB = HistoryB; t.Blurred = Blurred; t.Surround = Surround; t.Across = Across; t.Edges = Edges; t.Presence = Presence;
         t.Density = Density; t.Glow = Glow; t.LocalSquare = LocalSquare; t.LocalMoments = LocalMoments; t.Ridge = Ridge;
-        t.LitSoft = LitSoft; t.AlbedoSoft = AlbedoSoft; t.Motion = Motion; t.EdgeHistA = EdgeHistA; t.EdgeHistB = EdgeHistB;
+        t.AlbedoSoft = AlbedoSoft; t.Motion = Motion; t.EdgeHistA = EdgeHistA; t.EdgeHistB = EdgeHistB;
         t.MotionReady = _motionReady; t.Frame = Time.frameCount;
         t.Width = width; t.Height = height; t.Oversample = Oversample;
         t.CamToWorld = _camToWorld; t.Tan = _tan; t.DeltaTime = Time.unscaledDeltaTime;
@@ -574,9 +569,9 @@ internal static class EnvgFusion
 
     private static void FillOverlay(int width, int height)
     {
-        if (_overlayDraw == null || Material == null || Picture == null || Normals == null || Depth == null || Albedo == null || Specular == null || Heat2x == null || Seams == null || GeoSource == null || GeoAcross == null || GeoNear == null || GeoFar == null
+        if (_overlayDraw == null || Material == null || Picture == null || Normals == null || Depth == null || Albedo == null || Heat2x == null || Seams == null || GeoSource == null || GeoAcross == null || GeoNear == null || GeoFar == null
             || HistoryB == null || Blurred == null || Surround == null || Across == null || Edges == null || Presence == null || Density == null || Glow == null || LocalSquare == null || LocalMoments == null
-            || Ridge == null || LitSoft == null || AlbedoSoft == null)
+            || Ridge == null || AlbedoSoft == null)
             return;
         _overlayDraw.Clear();
         EnvgChain.Fill(_overlayDraw, Material, ChainInput(width, height));
@@ -930,9 +925,9 @@ internal static class EnvgFusion
 
     private static void RecordGrassMask(System.Collections.IList list, int layerMask)
     {
-        if (_main == null || _lensCam == null || !GrassMaskWanted)
+        if (_main == null || !GrassMaskWanted)
             return;
-        Camera into = _lensCam;
+        Camera into = _main;
         if (_grassMaskCb == null || _grassMaskCamera != into)
         {
             if (_grassMaskCb != null && _grassMaskCamera != null)
@@ -1008,10 +1003,8 @@ internal static class EnvgFusion
             return;
         }
         _grassMaskCb.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
-        _grassMaskCb.SetGlobalVector(SrcCropId, new Vector4(0f, 0f, 1f, 1f));
-        _grassMaskCb.SetGlobalVector(FootprintId, new Vector4(1f / GrassMask.width, 1f / GrassMask.height, 0f, 0f));
+        _grassMaskCb.SetGlobalVector(FootprintId, new Vector4(_crop.z / GrassMask.width, _crop.w / GrassMask.height, 0f, 0f));
         _grassMaskCb.Blit(GrassScreenId, GrassMask, Material, 32);
-        _grassMaskCb.SetGlobalVector(SrcCropId, Vector4.zero);
         _grassMaskCb.ReleaseTemporaryRT(GrassScreenId);
     }
 
@@ -1022,7 +1015,6 @@ internal static class EnvgFusion
         {
             try
             {
-                DrawInstancesForLens(maskList, instancingBounds, layerMask);
                 RecordGrassMask(maskList, layerMask);
             }
             catch (System.Exception e)
@@ -1140,13 +1132,17 @@ internal static class EnvgFusion
         _mainCopy?.Clear();
         _motionCopy?.Clear();
         _grassMaskCb?.Clear();
-        _glassGb?.Clear();
+        _surfaceCopy?.Clear();
 
     }
 
     private static void Release()
     {
-        ClearWorldGlass();
+        if (_surfaceCopy != null && _surfaceCopyCamera != null)
+            _surfaceCopyCamera.RemoveCommandBuffer(CameraEvent.AfterGBuffer, _surfaceCopy);
+        _surfaceCopy?.Release();
+        _surfaceCopy = null;
+        _surfaceCopyCamera = null;
         if (_mainCopy != null && _mainCopyCamera != null)
             _mainCopyCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha, _mainCopy);
         if (_motionCopy != null && _motionCamera != null)
@@ -1154,7 +1150,6 @@ internal static class EnvgFusion
         _motionCopy?.Release();
         _motionCopy = null;
         _motionCamera = null;
-        FreeLens();
         _motionReady = false;
         _mainCopy?.Release();
         _mainCopy = null;
@@ -1176,7 +1171,6 @@ internal static class EnvgFusion
         Free(ref GeoFar);
         Free(ref Depth);
         Free(ref Albedo);
-        Free(ref Specular);
         Free(ref HistoryA);
         Free(ref HistoryB);
         _abcBuilt = 0;
@@ -1197,7 +1191,6 @@ internal static class EnvgFusion
         Free(ref LocalMoments);
         Free(ref Edges);
         Free(ref Ridge);
-        Free(ref LitSoft);
         Free(ref Motion);
         Free(ref NormalsSoft);
         Free(ref Foliage);
@@ -1248,12 +1241,16 @@ internal static class EnvgFusion
     internal static void OnPreRender(Camera camera)
     {
         if (!Active && _mainCopy != null && camera == _mainCopyCamera)
+        {
             _mainCopy.Clear();
+            _surfaceCopy?.Clear();
+        }
         if (!Active || camera != _main || _main == null || Material == null)
             return;
         if (EnvgFusionPlugin.Show?.Value == EnvgFusionPlugin.ShowI2 || EnvgPods.RightShown <= 0f)
         {
             _mainCopy?.Clear();
+            _surfaceCopy?.Clear();
             _motionCopy?.Clear();
             return;
         }
@@ -1301,11 +1298,10 @@ internal static class EnvgFusion
                 + " of the sensor's " + fullWidth + "x" + fullHeight + " (crop " + _crop.x.ToString("F3") + "," + _crop.y.ToString("F3") + " size " + _crop.z.ToString("F3") + "x" + _crop.w.ToString("F3") + ")");
         }
         int fineWidth = width * Oversample, fineHeight = height * Oversample;
-        RenderTexture picture = Ensure(ref Picture, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO thermal");
+        Ensure(ref Picture, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO thermal");
         RenderTexture normals = Ensure(ref Normals, fineWidth, fineHeight, 0, RenderTextureFormat.ARGB32, "Justachae F-PANO normals");
         RenderTexture depth = Ensure(ref Depth, fineWidth, fineHeight, 0, RenderTextureFormat.RGFloat, "Justachae F-PANO depth");
         RenderTexture albedo = Ensure(ref Albedo, fineWidth, fineHeight, 0, RenderTextureFormat.ARGB32, "Justachae F-PANO albedo");
-        RenderTexture specular = Ensure(ref Specular, fineWidth, fineHeight, 0, RenderTextureFormat.ARGB32, "Justachae F-PANO specular");
         Ensure(ref Heat2x, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO heat");
         Ensure(ref Seams, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO heat, seams filled");
         Ensure(ref GeoSource, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO geometry");
@@ -1319,7 +1315,6 @@ internal static class EnvgFusion
         Ensure(ref Surround, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO surround");
         Ensure(ref Edges, width * Oversample, height * Oversample, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges");
         Ensure(ref Ridge, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line centres");
-        Ensure(ref LitSoft, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO lit, averaged");
         Ensure(ref Motion, fineWidth, fineHeight, 0, RenderTextureFormat.RGHalf, "Justachae F-PANO motion");
         Ensure(ref NormalsSoft, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO normals, averaged");
         Ensure(ref Foliage, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO foliage");
@@ -1338,13 +1333,18 @@ internal static class EnvgFusion
         Ensure(ref LocalMoments, Mathf.Max(width * Oversample / 2, 16), Mathf.Max(height * Oversample / 2, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO local moments, half size");   // (wide and smooth: half the size)
 
         {
-            // the thermal lens's own camera, the only way the thermal picture is drawn
-            Camera source = PlaceLens(main, main.nonJitteredProjectionMatrix, fineWidth, fineHeight, out Matrix4x4 drawn, out Matrix4x4 unjittered);
-            Matrix4x4 worldToCam = source.worldToCameraMatrix;
+            // the main camera's own frame, the only one drawn
+            Matrix4x4 drawn = main.projectionMatrix, unjittered = main.nonJitteredProjectionMatrix;
+            Matrix4x4 worldToCam = main.worldToCameraMatrix;
             _camToWorld = worldToCam.inverse;
-            // (the full field's slopes, the crop's rays through it: the lens camera's view is the crop of the same field)
-            Matrix4x4 full = main.nonJitteredProjectionMatrix;
-            _tan = new Vector2(1f / full.m00, 1f / full.m11);
+            // (the full field's slopes, the crop's rays through it)
+            _tan = new Vector2(1f / unjittered.m00, 1f / unjittered.m11);
+            // what the thermal picture's rectangle sees (the crop of the field as an off-centre projection)
+            Vector4 c = _crop.z > 0f ? _crop : new Vector4(0f, 0f, 1f, 1f);
+            Matrix4x4 seen = unjittered;
+            seen.m00 = unjittered.m00 / c.z; seen.m02 = (unjittered.m02 + 2f * c.x + c.z - 1f) / c.z;
+            seen.m11 = unjittered.m11 / c.w; seen.m12 = (unjittered.m12 + 2f * c.y + c.w - 1f) / c.w;
+            ThermalScene.SetView(seen * worldToCam, main.transform.position);
             // the camera now and last frame, as the scene is copied (after anything that moved it before it renders):
             // the still world's history is followed by them (see the shader's previousUv)
             Shader.SetGlobalMatrix(RpCamToWorldId, _camToWorld);
@@ -1364,14 +1364,13 @@ internal static class EnvgFusion
             // the frame is drawn with a sub-pixel offset (temporal anti-aliasing): read it back from where it is, so
             // the copies stay put
             Vector2 jitter = new Vector2(drawn.m02 - unjittered.m02, drawn.m12 - unjittered.m12) * -0.5f;
-            CopyMain(source, main, picture, normals, depth, albedo, specular, jitter);
+            CopyMain(main, normals, depth, albedo, jitter);
             FinishGrassMask(jitter);
             CheckGrassMask();
-            RenderLens(source);
             if (!_loggedMain)
             {
                 _loggedMain = true;
-                EnvgFusionPlugin.Log?.LogInfo("F-PANO scene data from " + "the thermal lens's own camera" + " (" + source.actualRenderingPath + ", jitter " + jitter.x.ToString("F5") + ", " + jitter.y.ToString("F5") + ")");
+                EnvgFusionPlugin.Log?.LogInfo("F-PANO scene data from the main camera's own frame (" + main.actualRenderingPath + ", jitter " + jitter.x.ToString("F5") + ", " + jitter.y.ToString("F5") + ")");
             }
         }
 
@@ -1561,603 +1560,174 @@ internal static class EnvgFusion
         }
     }
 
-    // The main camera's deferred buffers, lit picture and depth, copied (at the thermal processing's size) once its
-    // opaque scene is drawn and before the transparent things.
-    private static readonly int LensMaskId = Shader.PropertyToID("_EnvgLensMask"), LensMaskOnId = Shader.PropertyToID("_EnvgLensMaskOn");
-
-    // ---- the thermal lens's own camera (the real way): the scene drawn once more from the thermal objective, which sits
-    // above and beside the eye, turned as the eye's view (the two are aligned at a distance), over the crop of the same
-    // field the thermal picture fills. Near things show where the lens sees them: the gun and a scope lower than to the
-    // eye, so through a scope the thermal picture is still there, and never magnified by it (the scope's own picture is
-    // another camera's). Its deferred buffers are copied as the main camera's were. Rendered by hand in the main
-    // camera's pre-render, after its place for this frame is set; a sub-pixel jitter of its own (Halton 2, 3 over 8
-    // frames) for the heat's history to gather. The game's instanced grass and trees are drawn for it too
-    // (DrawInstancesForLens); shadows only for the physical model (the game's method reads the colour alone). ----
-    // the lens camera's pixels per thermal processing pixel, each way: 3 in K-3PS-C's eyepieces, where only the thermal
-    // field's crop is drawn (thin things, a grille's bars, a pixel or two of the sensor, flickered from one frame to the
-    // next as the head sways, with no history to even them out: the user's 2026-11-27; each sensor pixel the mean of
-    // more of its own area), 2 over the whole screen
-    private static int LensSupersample => _crop.z > 0f && _crop.z < 0.999f ? 3 : 2;
-    private static int _loggedSupersample;
-    private const float LensNear = 0.03f;    // the goggle's own housing around the window left out
-    private static Camera? _lensCam;
-    private static RenderTexture? _lensTarget;
-    private static bool _loggedLens, _loggedLensGrass;
-    private static Transform? _loggedLensNode;
-    private static int _lensLogs;
-    private static int _loggedLensSearch; private static bool _loggedLensFound;
+    // The scene is drawn once, by the main camera, and the thermal picture made from that frame (the user's, 2026-12-19:
+    // "热融合还是改成用一个镜头吧"; in 0.2.99 and 0.2.100 a camera of its own at the thermal objective drew the whole scene
+    // again every frame). The surfaces' colour and normals are copied right after the G-buffer is drawn, before the game
+    // paints its own decals and lights it; the depth, the people and the glass once the opaque scene is done.
+    private static readonly int DecalMaskId = Shader.PropertyToID("_EnvgDecalMask"), DecalPickId = Shader.PropertyToID("_EnvgDecalPick"), DecalWorkId = Shader.PropertyToID("_EnvgDecalWork");
+    private static readonly int GlassLayerId = Shader.PropertyToID("_EnvgGlassLayer"), GlassDepthId = Shader.PropertyToID("_EnvgGlassDepth"), GlassZId = Shader.PropertyToID("_EnvgGlassZ");
+    private static readonly int GlassSoftId = Shader.PropertyToID("_EnvgGlassSoft"), GlassKindId = Shader.PropertyToID("_EnvgGlassKind");
+    private static readonly RenderTargetIdentifier[] GlassTargets = { new RenderTargetIdentifier(GlassLayerId), new RenderTargetIdentifier(GlassDepthId) };
+    private static CommandBuffer? _surfaceCopy;
+    private static Camera? _surfaceCopyCamera;
+    private static Material? _sceneMaterial;
+    private static bool _sceneTried;
+    private static int _glassPass = -1, _decalPass = -1, _loneDecalPass = -1;
+    private static int _loggedGlass, _loggedDecals, _sceneLogs;
     private static Camera? _motionCamera;
-    private static int _lensGrassDraws;
 
-
-    // the window of the thermal objective on the worn goggle (found again only when the goggle changes, at most once a
-    // second while it is not found)
-    // the objective's marker on the worn goggle: of the F-PANO models made or placed (FpanoRailink notes each), the one
-    // nearest the eye, within half a metre (an icon's or the ground's are elsewhere)
-    private static readonly List<Transform> _goneMarkers = new List<Transform>();
-    private static Transform? LensNode()
+    private static bool SceneMaterial()
     {
-        Camera? eye = _main;
-        if (eye == null)
-            return null;
-        Vector3 at = eye.transform.position;
-        Transform? best = null;
-        float bestSq = 0.5f * 0.5f;
-        foreach (Transform t in FpanoRailink.LensMarkers)
+        if (!_sceneTried)
         {
-            if (t == null)
-            {
-                _goneMarkers.Add(t!);
-                continue;
-            }
-            // (a model the game has put aside, not shown: its marker is not where the goggle is)
-            if (!t.gameObject.activeInHierarchy)
-                continue;
-            float sq = (t.position - at).sqrMagnitude;
-            if (sq < bestSq)
-            {
-                bestSq = sq;
-                best = t;
-            }
-        }
-        if (_goneMarkers.Count > 0)
-        {
-            foreach (Transform t in _goneMarkers)
-                FpanoRailink.LensMarkers.Remove(t);
-            _goneMarkers.Clear();
-        }
-        if (best == null && _loggedLensSearch++ < 3)
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: no objective marker within 0.5 m of the eye (" + FpanoRailink.LensMarkers.Count + " F-PANO models known)");
-        return best;
-    }
-
-    // the lens camera placed for this frame: its projection the crop of the main camera's unjittered field with our
-    // jitter (drawn) and without (unjittered); null if it can't be made
-    private static Vector3 _lensOffset;
-    private static int _lensJitter;
-    private static float Halton(int index, int b)
-    {
-        float f = 1f, r = 0f;
-        for (int i = index; i > 0; i /= b)
-        {
-            f /= b;
-            r += f * (i % b);
-        }
-        return r;
-    }
-    private static bool _lensOffsetSet;
-    private static Camera PlaceLens(Camera main, Matrix4x4 full, int width, int height, out Matrix4x4 drawn, out Matrix4x4 unjittered)
-    {
-        drawn = unjittered = full;
-        if (_lensCam == null)
-        {
-            var go = new GameObject("Justachae F-PANO thermal lens camera");
-            Object.DontDestroyOnLoad(go);
-            _lensCam = go.AddComponent<Camera>();
-            _lensCam.CopyFrom(main);
-            _lensCam.enabled = false;
-            _lensCam.renderingPath = RenderingPath.DeferredShading;
-            _lensCam.allowHDR = true;
-            _lensCam.allowMSAA = false;
-            _lensCam.depthTextureMode = DepthTextureMode.Depth;
-        }
-        int w = Mathf.Max(width * LensSupersample, 16), h = Mathf.Max(height * LensSupersample, 16);
-        if (LensSupersample != _loggedSupersample)
-        {
-            _loggedSupersample = LensSupersample;
-            EnvgFusionPlugin.Log?.LogInfo("thermal lens camera: " + LensSupersample + " pixels per sensor pixel each way (" + w + "x" + h + ")");
-        }
-        if (_lensTarget == null || _lensTarget.width != w || _lensTarget.height != h)
-        {
-            if (_lensTarget != null)
-            {
-                _lensTarget.Release();
-                Object.Destroy(_lensTarget);
-            }
-            _lensTarget = new RenderTexture(w, h, 24, RenderTextureFormat.ARGBHalf) { name = "Justachae F-PANO thermal lens", filterMode = FilterMode.Bilinear };
-            _lensTarget.Create();
-        }
-        Camera cam = _lensCam;
-        cam.targetTexture = _lensTarget;
-        // (all of its picture: the main camera draws into part of its target, its SSAA input, and CopyFrom took that rect)
-        cam.rect = new Rect(0f, 0f, 1f, 1f);
-        cam.cullingMask = main.cullingMask;
-        cam.clearFlags = main.clearFlags;
-        cam.backgroundColor = main.backgroundColor;
-        cam.farClipPlane = main.farClipPlane;
-        cam.nearClipPlane = LensNear;
-        cam.useOcclusionCulling = main.useOcclusionCulling;
-        cam.layerCullDistances = main.layerCullDistances;
-        cam.layerCullSpherical = main.layerCullSpherical;
-        // its place: the objective's window on the goggle, else a little above the eye; turned as the eye's view
-        Transform eye = main.transform;
-        Transform? node = LensNode();
-        // (no objective found for a moment, the goggle's model being made anew: the place last measured from the eye, or the
-        // device's own until there is one; never another way of drawing)
-        // (held to the eye as the goggle is: the objective's place from the eye, followed only slowly, so the head
-        // model's own small swaying with the breath and the stance does not shake the thermal picture against the
-        // tubes'; a real change (the mount adjusted, the goggle flipped, another model) of more than 2 cm taken at once)
-        // Without K-3PS-C's eyepieces the game's first-person camera is not where the head model's eyes are (the body is
-        // drawn apart from it, and sways and bobs against it while running): the objective's marker on the head model
-        // shook the thermal picture left and right while running (the user's, K-3PS-C off). There the objective keeps the
-        // place the eyepieces last measured from the eye, or the device's own until they have.
-        Vector3 local = node != null ? eye.InverseTransformPoint(node.position) : Vector3.zero;
-        bool eyepieces = node != null && EyepieceLink.ClaimedRecently;
-        if (!eyepieces)
-        {
-            if (!_lensOffsetSet)
-            {
-                _lensOffset = new Vector3(0.013f, 0.029f, 0.137f);
-                _lensOffsetSet = true;
-            }
-        }
-        else if (!_lensOffsetSet || (local - _lensOffset).sqrMagnitude > 0.02f * 0.02f)
-        {
-            _lensOffset = local;
-            _lensOffsetSet = true;
-        }
-        else
-            _lensOffset = Vector3.Lerp(_lensOffset, local, 1f - Mathf.Exp(-Time.unscaledDeltaTime / 0.5f));
-        Vector3 at = eye.TransformPoint(_lensOffset);
-        cam.transform.SetPositionAndRotation(at, eye.rotation);
-        // the crop of the full field (uv x, y, w, h) as an off-centre projection
-        Vector4 c = _crop.z > 0f ? _crop : new Vector4(0f, 0f, 1f, 1f);
-        float ox = 2f * c.x + c.z - 1f, oy = 2f * c.y + c.w - 1f;
-        Matrix4x4 p = full;
-        p.m00 = full.m00 / c.z; p.m02 = (full.m02 + ox) / c.z;
-        p.m11 = full.m11 / c.w; p.m12 = (full.m12 + oy) / c.w;
-        unjittered = p;
-        // our jitter: half a thermal pixel either way
-        // our jitter: half a thermal pixel either way (the history gathers it: the thermal lens's anti-aliasing, as the
-        // game's TAA has the main camera's; without it thin far things came and went from frame to frame)
-        _lensJitter = (_lensJitter + 1) & 7;
-        float jx = (Halton(_lensJitter + 1, 2) - 0.5f) * LensSupersample, jy = (Halton(_lensJitter + 1, 3) - 0.5f) * LensSupersample;
-        p.m02 += 2f * jx / w;
-        p.m12 += 2f * jy / h;
-        drawn = p;
-        cam.projectionMatrix = p;
-        // (logged again when the marker is another one, a model made anew: a few times)
-        if (!_loggedLens || (node != null) != _loggedLensFound || (node != _loggedLensNode && _lensLogs < 6))
-        {
-            _loggedLens = true;
-            _loggedLensNode = node;
-            _lensLogs++;
-            _loggedLensFound = node != null;
-            Vector3 off = eye.InverseTransformPoint(at);
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: " + (node != null ? "at the goggle's objective (" + node.name + ")" : "no objective marker now: at the place kept from the eye")
-                + ", from the eye " + (off.x * 100f).ToString("F1") + " cm right, " + (off.y * 100f).ToString("F1") + " up, " + (off.z * 100f).ToString("F1") + " forward; "
-                + w + "x" + h + " over the crop " + c.x.ToString("F3") + "," + c.y.ToString("F3") + " " + c.z.ToString("F3") + "x" + c.w.ToString("F3"));
-        }
-        return cam;
-    }
-
-    private static int _glassLoggedMax, _glassLogs;   // (logged as more window glass comes into view, a few times)
-    private static void RenderLens(Camera cam)
-    {
-        // (no shadows, as the T-7: its ThermalVision sets the shadow distance to 0 while it renders)
-        float keep = QualitySettings.shadowDistance;
-        QualitySettings.shadowDistance = 0f;
-        // (the decals left out for this camera alone: paint on a wall is the wall's temperature)
-        int hidden = ThermalScene.HideDecals(cam);
-        try
-        {
-            cam.Render();
-        }
-        catch (System.Exception e)
-        {
-            EnvgFusionPlugin.Log?.LogWarning("F-PANO thermal lens camera: render failed: " + e.Message);
-        }
-        finally
-        {
-            QualitySettings.shadowDistance = keep;
-            ThermalScene.ShowDecals();
-        }
-        if (_worldGlassDrawn > _glassLoggedMax && _glassLogs < 5)
-        {
-            _glassLoggedMax = _worldGlassDrawn;
-            _glassLogs++;
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: " + hidden + " decal(s) in view left out of its render, " + _worldGlassDrawn + " window glass draw(s) in view (merged blocks, single panes, broken pieces)");
-        }
-        if (!_loggedLensGrass && _lensGrassDraws > 0)
-        {
-            _loggedLensGrass = true;
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens camera: " + _lensGrassDraws + " instanced draws (grass, trees) given to it as well");
-        }
-    }
-
-    // the game's instanced vegetation is drawn for the main camera alone (GPU Instancer): the same instances, culled for
-    // the main camera's view (the lens camera's is a crop of it), drawn for the lens camera too
-    private static void DrawInstancesForLens(System.Collections.IList list, Bounds bounds, int layerMask)
-    {
-        if (_lensCam == null)
-            return;
-        foreach (object entry in list)
-        {
-            if (entry is not GPUInstancer.GPUInstancerRuntimeData data || data.transformationMatrixVisibilityBuffer == null
-                || data.bufferSize == 0 || data.instanceCount == 0 || data.instanceLODs == null || data.argsBuffer == null)
-                continue;
-            foreach (GPUInstancer.GPUInstancerPrototypeLOD lod in data.instanceLODs)
-            {
-                if (lod?.renderers == null)
-                    continue;
-                foreach (GPUInstancer.GPUInstancerRenderer renderer in lod.renderers)
-                {
-                    if (renderer?.materials == null || renderer.mesh == null || (layerMask & (1 << renderer.layer)) == 0)
-                        continue;
-                    for (int m = 0; m < renderer.materials.Count; m++)
-                    {
-                        Material material = renderer.materials[m];
-                        if (material == null)
-                            continue;
-                        int sub = Mathf.Min(m, renderer.mesh.subMeshCount - 1);
-                        int offset = (renderer.argsBufferOffset + 5 * sub) * GPUInstancer.GPUInstancerConstants.STRIDE_SIZE_INT;
-                        Graphics.DrawMeshInstancedIndirect(renderer.mesh, sub, material, bounds, data.argsBuffer, offset, renderer.mpb,
-                            ShadowCastingMode.Off, true, renderer.layer, _lensCam);
-                        _lensGrassDraws++;
-                    }
-                }
-            }
-        }
-    }
-
-    // ---- the sights' glass on the gun in the hands, as ENVG-B had it (0.64-0.68): long-wave infrared does not pass
-    // glass, so from the thermal lens each sight's glass is a surface about the air's warmth, drawn into the thermal
-    // copies (the game draws glass after the opaque scene, so it is not in them). A sight's glass is the see-through parts
-    // of its own model (its materials drawn after the opaque scene: its windows, its lenses), not the game's reticle quad
-    // (which turns to face the eye and, seen at a slant, covers only part of the window); a scope's lens renderer too.
-    // Its housing (the opaque parts) is drawn first, its depth only, so what stands in front of the glass as the lens
-    // sees it keeps it hidden. From each sight's own root (the node under the slot it is fitted in), leaving out what is
-    // fitted into slots of its own. Collected once per gun and again when something is put on a gun (Dirty) or one of
-    // them is gone ----
-    private struct GlassPart
-    {
-        public Renderer Renderer;
-        public int Sub;
-        public int Sight;   // which sight it belongs to (its own housing gives where that sight ends)
-    }
-    private static int _sightCount;
-    private static readonly List<bool> _sightScope = new List<bool>();   // each sight: a magnified scope's (its lens) or not
-    private static readonly bool SightsSolid = true;   // every sight's glass solid for the thermal lens, none a hole
-    private static readonly List<float> _sightFar = new List<float>();
-    private static Material? _glassMaterial;
-    private static bool _glassTried;
-    private static readonly List<GlassPart> _glass = new List<GlassPart>(), _housing = new List<GlassPart>();
-    private static GameObject? _glassGun;
-    internal static bool GlassDirty = true;
-    private static readonly List<Renderer> _sightRenderers = new List<Renderer>();
-    private static readonly HashSet<string> _loggedSights = new HashSet<string>();
-
-    private static bool IsSlot(Transform t) => t.name.StartsWith("mod_", System.StringComparison.OrdinalIgnoreCase);
-    private static readonly HashSet<CollimatorSight> _enabledSights = new HashSet<CollimatorSight>();
-    internal static void SightEnabled(CollimatorSight sight) { _enabledSights.Add(sight); GlassDirty = true; }
-    internal static void SightDisabled(CollimatorSight sight) { _enabledSights.Remove(sight); GlassDirty = true; }
-    private const float SightReach = 0.6f;   // a sight on the gun in the hands is within this of the lens
-
-    // one sight's glass and housing onto the lists (skip: the game's reticle quad; lens: a scope's lens, always glass)
-    private static readonly List<LODGroup> _lodGroups = new List<LODGroup>();
-    private static readonly HashSet<Renderer> _lowLod = new HashSet<Renderer>();
-    private static readonly int LensMaskTexelId = Shader.PropertyToID("_EnvgLensMask_TexelSize");
-    private static bool IsOptic(Renderer r, Material m)
-    {
-        string a = r.name, b = m.name;
-        return a.IndexOf("linza", System.StringComparison.OrdinalIgnoreCase) >= 0 || b.IndexOf("linza", System.StringComparison.OrdinalIgnoreCase) >= 0
-            || a.IndexOf("lens", System.StringComparison.OrdinalIgnoreCase) >= 0 || b.IndexOf("lens", System.StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-    private static readonly int SightFarId = Shader.PropertyToID("_FpanoSightFar");
-    private static void CollectSight(Transform sight, Renderer? skip, Renderer? lens)
-    {
-        Transform root = sight;
-        for (int k = 0; k < 12 && root.parent != null && !IsSlot(root.parent); k++)
-            root = root.parent;
-        int glassBefore = _glass.Count, housingBefore = _housing.Count, lowLod = 0, lensFaces = 0;
-        var names = new System.Text.StringBuilder();
-        var housingNames = new System.Text.StringBuilder();
-        // the lower levels of detail are left out: drawn by hand they would all show at once, and a far level's window is
-        // often an opaque face (0.2.55: it stood as the sight's own housing across the whole window, and the hole was gone)
-        _lowLod.Clear();
-        root.GetComponentsInChildren(true, _lodGroups);
-        foreach (LODGroup g in _lodGroups)
-        {
-            if (g == null)
-                continue;
-            LOD[] lods = g.GetLODs();
-            for (int l = 1; l < lods.Length; l++)
-                foreach (Renderer lr in lods[l].renderers)
-                    if (lr != null)
-                        _lowLod.Add(lr);
-            if (lods.Length > 0)
-                foreach (Renderer lr in lods[0].renderers)
-                    if (lr != null)
-                        _lowLod.Remove(lr);
-        }
-        _lodGroups.Clear();
-        root.GetComponentsInChildren(true, _sightRenderers);
-        foreach (Renderer r in _sightRenderers)
-        {
-            if (r == null || r == skip || r is ParticleSystemRenderer || r is LineRenderer || r is TrailRenderer)
-                continue;
-            if (r != lens && _lowLod.Contains(r))
-            {
-                lowLod++;
-                continue;
-            }
-            bool inOtherSlot = false;
-            for (Transform? t = r.transform; t != null && t != root; t = t.parent)
-                if (IsSlot(t))
-                {
-                    inOtherSlot = true;
-                    break;
-                }
-            if (inOtherSlot)
-                continue;
-            Material[] materials = r.sharedMaterials;
-            for (int sub = 0; sub < materials.Length; sub++)
-            {
-                Material m = materials[sub];
-                if (m == null)
-                    continue;
-                // a lens surface drawn opaque (the EOTech's "backLens" [back_linza], a scope's lens faces) is optics, not
-                // a wall: as housing it filled the window and the hole was gone (0.2.56, in the log)
-                if (r != lens && m.renderQueue <= 2500 && IsOptic(r, m))
-                {
-                    lensFaces++;
-                    continue;
-                }
-                if (r != lens && m.renderQueue <= 2500)
-                {
-                    _housing.Add(new GlassPart { Renderer = r, Sub = sub, Sight = _sightCount });
-                    if (housingNames.Length < 600)
-                        housingNames.Append(r.name).Append(r.gameObject.activeInHierarchy && r.enabled ? "" : " (off)").Append(" [").Append(m.name).Append("] ");
-                    continue;
-                }
-                _glass.Add(new GlassPart { Renderer = r, Sub = sub, Sight = _sightCount });
-                if (names.Length < 300)
-                    names.Append(r.name).Append(" [").Append(m.name).Append("] ");
-            }
-        }
-        _sightRenderers.Clear();
-        _sightScope.Add(lens != null);
-        _sightCount++;
-        if (_loggedSights.Add(root.name))
-            EnvgFusionPlugin.Log?.LogInfo("F-PANO thermal lens: sight " + root.name + ": " + (_glass.Count > glassBefore ? (_glass.Count - glassBefore) + " glass part(s): " + names : "no glass found")
-                + "; " + (_housing.Count - housingBefore) + " housing part(s): " + housingNames + "; " + lowLod + " lower-detail renderer(s), " + lensFaces + " opaque lens face(s) left out");
-    }
-
-    private static RenderTexture? _holeMask;
-    private static void DrawGlass(CommandBuffer cb, RenderTexture depth, Vector2 jitter)
-    {
-        if (_glassMaterial == null && !_glassTried)
-        {
-            _glassTried = true;
+            _sceneTried = true;
             Shader? shader = BundleShader("Justachae/FPANO/GlassSurface");
             if (shader != null && shader.isSupported)
-                _glassMaterial = new Material(shader) { hideFlags = HideFlags.DontSave };
-            else
-                EnvgFusionPlugin.Log?.LogWarning("F-PANO: the glass shader is missing: no hole in the thermal picture through the sights");
+            {
+                _sceneMaterial = new Material(shader) { hideFlags = HideFlags.DontSave };
+                _glassPass = _sceneMaterial.FindPass("GLASS");
+                _decalPass = _sceneMaterial.FindPass("DECALS");
+                _loneDecalPass = _sceneMaterial.FindPass("DECAL");
+            }
+            if (_glassPass < 0 || _decalPass < 0 || _loneDecalPass < 0)
+            {
+                _sceneMaterial = null;
+                EnvgFusionPlugin.Log?.LogWarning("F-PANO: the glass and decal shader is missing: windows see-through and wall paint shown in the thermal picture");
+            }
         }
-        if (_glassMaterial == null)
+        return _sceneMaterial != null;
+    }
+
+    // the surfaces' colour and normals, with what is painted on them (decals) left out and filled from around it
+    private static void CopySurfaces(Camera main, RenderTexture normals, RenderTexture albedo, Vector2 jitter)
+    {
+        // (put last among the camera's own at this point every frame: the game draws its far trees' stand-ins there too)
+        if (_surfaceCopy != null && _surfaceCopyCamera != null)
+            _surfaceCopyCamera.RemoveCommandBuffer(CameraEvent.AfterGBuffer, _surfaceCopy);
+        _surfaceCopy ??= new CommandBuffer { name = "Justachae F-PANO surfaces copy" };
+        main.AddCommandBuffer(CameraEvent.AfterGBuffer, _surfaceCopy);
+        _surfaceCopyCamera = main;
+        CommandBuffer cb = _surfaceCopy;
+        cb.Clear();
+        int decals = 0;
+        bool masks = SceneMaterial();
+        if (masks)
         {
-            Shader.SetGlobalVector(LensMaskOnId, Vector4.zero);
+            cb.GetTemporaryRT(DecalMaskId, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.RG16);
+            cb.SetRenderTarget(DecalMaskId, BuiltinRenderTextureType.CameraTarget);
+            cb.ClearRenderTarget(false, true, Color.clear);
+            decals = ThermalScene.DrawDecals(cb, _sceneMaterial!, _decalPass, _loneDecalPass);
+        }
+        SourceIn(cb, normals, jitter);
+        if (decals > 0)
+        {
+            cb.SetGlobalTexture(DecalMaskId, DecalMaskId);
+            var work = new RenderTextureDescriptor(normals.width, normals.height, RenderTextureFormat.ARGBHalf, 0) { useMipMap = true, autoGenerateMips = false };
+            cb.GetTemporaryRT(DecalWorkId, work, FilterMode.Trilinear);
+            CopyPainted(cb, BuiltinRenderTextureType.GBuffer0, albedo, new Vector4(1f, 0f, 0f, 0f));
+            CopyPainted(cb, BuiltinRenderTextureType.GBuffer2, normals, new Vector4(0f, 1f, 0f, 0f));
+            cb.ReleaseTemporaryRT(DecalWorkId);
+        }
+        else
+        {
+            cb.Blit(BuiltinRenderTextureType.GBuffer0, albedo, Material, 25);
+            cb.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
+        }
+        if (masks)
+            cb.ReleaseTemporaryRT(DecalMaskId);
+        cb.SetGlobalVector(JitterId, Vector4.zero);
+        if (decals > _loggedDecals && _sceneLogs < 4)
+        {
+            _loggedDecals = Mathf.Max(decals, 8) * 2;
+            _sceneLogs++;
+            EnvgFusionPlugin.Log?.LogInfo("F-PANO: wall paint left out of the thermal picture with " + decals + " draw(s)");
+        }
+    }
+
+    private static void CopyPainted(CommandBuffer cb, BuiltinRenderTextureType from, RenderTexture to, Vector4 pick)
+    {
+        cb.SetGlobalVector(DecalPickId, pick);
+        cb.Blit(from, DecalWorkId, Material, 41);
+        cb.GenerateMips(DecalWorkId);
+        cb.Blit(DecalWorkId, to, Material, 42);
+    }
+
+    // where the copies read the frame: through the thermal picture's crop, from this frame's sub-pixel offset, a sensor
+    // pixel's area each
+    private static void SourceIn(CommandBuffer cb, RenderTexture like, Vector2 jitter)
+    {
+        cb.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
+        cb.SetGlobalVector(FootprintId, new Vector4(_crop.z / like.width, _crop.w / like.height, 0f, 0f));
+    }
+
+    // the window glass, and the lens of the magnified scope the game aims through, laid over the copies as an even surface
+    // of their own (colour, normal, depth): long-wave infrared does not pass glass. A red dot's or holographic sight's
+    // window is left out: with the eye's own frame it would blank the thermal picture right where one aims.
+    private static void LayGlass(CommandBuffer cb, RenderTexture normals, RenderTexture depth, RenderTexture albedo)
+    {
+        if (!SceneMaterial())
             return;
-        }
-        GameObject? gun = null;
-        try { gun = Wearer?.HandsController?.ControllerGameObject; } catch (System.Exception) { }
-        bool stale = GlassDirty || gun != _glassGun;
-        if (!stale)
-            foreach (GlassPart p in _glass)
-                if (p.Renderer == null) { stale = true; break; }
-        if (stale)
+        cb.GetTemporaryRT(GlassLayerId, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
+        cb.GetTemporaryRT(GlassDepthId, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.RGFloat);
+        cb.GetTemporaryRT(GlassZId, -1, -1, 24, FilterMode.Point, RenderTextureFormat.Depth);
+        cb.SetRenderTarget(GlassTargets, GlassZId);
+        cb.ClearRenderTarget(true, true, Color.clear);
+        int drawn = ThermalScene.DrawGlass(cb, _sceneMaterial!, _glassPass);
+        Renderer? lens = null;
+        try { lens = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.CurrentOpticSight?.LensRenderer; } catch (System.Exception) { }
+        if (lens != null && lens.enabled && lens.gameObject.activeInHierarchy)
         {
-            GlassDirty = false;
-            _glassGun = gun;
-            _glass.Clear();
-            _housing.Clear();
-            _sightCount = 0;
-            _sightScope.Clear();
-            // the red dots and holographic sights the game has enabled near the lens (the ones it shows), and a scope's lens
-            // (the one the game aims through); the gun's own if none of those
-            Vector3 lensAt = _lensCam != null ? _lensCam.transform.position : Vector3.zero;
-            foreach (CollimatorSight collimator in _enabledSights)
-                if (collimator != null && (collimator.transform.position - lensAt).sqrMagnitude < SightReach * SightReach)
-                    CollectSight(collimator.transform, collimator.CollimatorMeshRenderer, null);
-            OpticSight? aimed = null;
-            try { aimed = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.CurrentOpticSight; } catch (System.Exception) { }
-            if (aimed != null && aimed.LensRenderer != null)
-                CollectSight(aimed.transform, null, aimed.LensRenderer);
-            if (_glass.Count == 0 && gun != null)
-            {
-                foreach (CollimatorSight collimator in gun.GetComponentsInChildren<CollimatorSight>(true))
-                    if (collimator != null)
-                        CollectSight(collimator.transform, collimator.CollimatorMeshRenderer, null);
-                foreach (OpticSight optic in gun.GetComponentsInChildren<OpticSight>(true))
-                    if (optic != null && optic.LensRenderer != null)
-                        CollectSight(optic.transform, null, optic.LensRenderer);
-            }
-        }
-        // where each sight ends as the lens sees it: the farthest corner of its own housing's boxes, along the lens's view
-        _sightFar.Clear();
-        for (int s = 0; s < _sightCount; s++)
-            _sightFar.Add(0f);
-        Transform? lensT = _lensCam != null ? _lensCam.transform : null;
-        if (lensT != null)
-            foreach (GlassPart h in _housing)
-            {
-                if (h.Renderer == null || !h.Renderer.gameObject.activeInHierarchy || !h.Renderer.enabled || h.Sight >= _sightFar.Count)
-                    continue;
-                Bounds b = h.Renderer.bounds;
-                Vector3 c = b.center - lensT.position, e = b.extents, f = lensT.forward;
-                float far = Vector3.Dot(c, f) + Mathf.Abs(e.x * f.x) + Mathf.Abs(e.y * f.y) + Mathf.Abs(e.z * f.z);
-                if (far > _sightFar[h.Sight])
-                    _sightFar[h.Sight] = far;
-            }
-        int drawn = 0;
-        bool targets = false;
-        foreach (GlassPart p in _glass)
-        {
-            if (p.Renderer == null || !p.Renderer.gameObject.activeInHierarchy)
-                continue;
-            // (no sight's glass cuts a hole any more: red dots, holographic sights and magnified scopes alike are
-            // drawn solid with the window glass, as long-wave infrared sees them, the user's 2026-11-26)
-            if (SightsSolid)
-                continue;
-            if (!targets)
-            {
-                targets = true;
-                // (at the lens camera's own size: its depth buffer is drawn against, and the edge stays sharp)
-                int mw = _lensTarget != null ? _lensTarget.width : depth.width, mh = _lensTarget != null ? _lensTarget.height : depth.height;
-                if (_holeMask == null || _holeMask.width != mw || _holeMask.height != mh)
-                {
-                    if (_holeMask != null)
-                    {
-                        _holeMask.Release();
-                        Object.Destroy(_holeMask);
-                    }
-                    _holeMask = new RenderTexture(mw, mh, 0, RenderTextureFormat.R8) { name = "Justachae F-PANO sights' hole", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-                    _holeMask.Create();
-                }
-                // over the lens camera's own depth buffer (this runs while it renders, before its transparent things:
-                // the glass is not in it, everything opaque is), as 0.2.52 had it (user: "这回对了")
-                cb.SetRenderTarget(_holeMask, BuiltinRenderTextureType.CameraTarget);
-                cb.ClearRenderTarget(false, true, Color.clear);
-            }
-            // each glass pushed on along its rays to 1 cm past its own sight's far end (at least 2 cm): the hole where the
-            // line leaves the sight with nothing opaque in between; its hood's or tube's inside keeps the thermal picture,
-            // the gun's own parts beyond the sight do not (user: "瞄具区域里面能看到枪自己的热融合")
-            float sightFar = p.Sight < _sightFar.Count ? _sightFar[p.Sight] : 0f;
-            cb.SetGlobalFloat(SightFarId, sightFar > 0f ? sightFar + 0.01f : 0f);
-            cb.DrawRenderer(p.Renderer, _glassMaterial, p.Sub, 0);
+            cb.DrawRenderer(lens, _sceneMaterial, 0, _glassPass);
             drawn++;
         }
-        if (targets)
+        if (drawn > 0)
         {
-            cb.SetGlobalTexture(LensMaskId, _holeMask);
-            cb.SetGlobalVector(LensMaskTexelId, new Vector4(1f / _holeMask.width, 1f / _holeMask.height, _holeMask.width, _holeMask.height));
-            // (in the thermal picture's own uv, read where this frame's jitter put it)
-            Shader.SetGlobalVector(LensMaskOnId, new Vector4(1f, jitter.x, jitter.y, 1f));
+            cb.GetTemporaryRT(GlassSoftId, normals.width, normals.height, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
+            cb.Blit(GlassLayerId, GlassSoftId, Material, 25);
+            cb.SetGlobalVector(GlassKindId, new Vector4(0f, 0.4f, 0f, 0f));
+            cb.Blit(GlassSoftId, albedo, Material, 43);
+            cb.SetGlobalVector(GlassKindId, new Vector4(1f, 0f, 0f, 0f));
+            cb.Blit(GlassSoftId, normals, Material, 43);
+            cb.SetGlobalVector(GlassKindId, new Vector4(3f, 0f, 0f, 0f));
+            if (BodyMask != null) cb.Blit(GlassSoftId, BodyMask, Material, 43);
+            if (GrassMask != null) cb.Blit(GlassSoftId, GrassMask, Material, 43);
+            cb.ReleaseTemporaryRT(GlassSoftId);
+            cb.GetTemporaryRT(GlassSoftId, normals.width, normals.height, 0, FilterMode.Bilinear, RenderTextureFormat.RGFloat);
+            cb.Blit(GlassDepthId, GlassSoftId, Material, 25);
+            cb.SetGlobalVector(GlassKindId, new Vector4(2f, 0f, 0f, 0f));
+            cb.Blit(GlassSoftId, depth, Material, 43);
+            cb.ReleaseTemporaryRT(GlassSoftId);
         }
-        else
+        cb.ReleaseTemporaryRT(GlassLayerId);
+        cb.ReleaseTemporaryRT(GlassDepthId);
+        cb.ReleaseTemporaryRT(GlassZId);
+        if (drawn > _loggedGlass && _sceneLogs < 8)
         {
-            Shader.SetGlobalVector(LensMaskOnId, Vector4.zero);
-        }
-    }
-
-    private static void FreeLens()
-    {
-        if (_lensCam != null)
-            Object.Destroy(_lensCam.gameObject);
-        _lensCam = null;
-        if (_lensTarget != null)
-        {
-            _lensTarget.Release();
-            Object.Destroy(_lensTarget);
-        }
-        _lensTarget = null;
-    }
-
-    // window glass (ThermalScene): drawn into the lens camera's G-buffer right after its opaque scene, as an opaque
-    // surface of its own (an even grey, little shine, its own normal and depth), so that everything the thermal
-    // picture is made from (the surfaces' colour, the lit picture, the normals, the depth) has the pane, not what is
-    // behind it: long-wave infrared does not pass glass. (Drawn into the colour alone, 0.1.22-0.1.27, the lit picture,
-    // the normals and the depth still showed the room behind it, in the full thermal mode above all.)
-    private static readonly int WorldGlassId = Shader.PropertyToID("_ThermalWorldGlass");
-    private static int _worldGlassDrawn, _worldGlassPass = -2;
-    private static Material? _worldGlassMaterial;
-    private static CommandBuffer? _glassGb;
-    private static Camera? _glassGbCamera;
-    private static readonly RenderTargetIdentifier[] GBufferTargets =
-    {
-        BuiltinRenderTextureType.GBuffer0, BuiltinRenderTextureType.GBuffer1, BuiltinRenderTextureType.GBuffer2, BuiltinRenderTextureType.CameraTarget,
-    };
-    private static void FillWorldGlass(Camera camera)
-    {
-        if (_worldGlassPass == -2)
-        {
-            Shader? shader = BundleShader("Justachae/FPANO/GlassSurface");
-            if (shader != null && shader.isSupported)
-                _worldGlassMaterial = new Material(shader) { hideFlags = HideFlags.DontSave };
-            _worldGlassPass = _worldGlassMaterial != null ? _worldGlassMaterial.FindPass("WORLDGLASSGB") : -1;
-            if (_worldGlassPass < 0)
-                EnvgFusionPlugin.Log?.LogWarning("F-PANO: the glass shader has no G-buffer glass pass: window glass not drawn");
-        }
-        _worldGlassDrawn = 0;
-        if (_worldGlassPass < 0 || _worldGlassMaterial == null)
-            return;
-        if (_glassGb == null || _glassGbCamera != camera)
-        {
-            ClearWorldGlass();
-            _glassGb ??= new CommandBuffer { name = "Justachae F-PANO window glass for the thermal lens" };
-            camera.AddCommandBuffer(CameraEvent.AfterGBuffer, _glassGb);
-            _glassGbCamera = camera;
-        }
-        _glassGb.Clear();
-        _glassGb.SetRenderTarget(GBufferTargets, BuiltinRenderTextureType.CameraTarget);
-        _glassGb.SetGlobalVector(WorldGlassId, new Vector4(0.4f, 0.4f, 0.4f, 1f));
-        _worldGlassDrawn = ThermalScene.DrawGlass(_glassGb, _worldGlassMaterial, _worldGlassPass, camera);
-        // the sights' glass on the gun in the hands (red dots, holographic sights, magnified scopes): solid too
-        foreach (GlassPart p in _glass)
-        {
-            if (p.Renderer == null || !p.Renderer.enabled || !p.Renderer.gameObject.activeInHierarchy)
-                continue;
-            _glassGb.DrawRenderer(p.Renderer, _worldGlassMaterial, p.Sub, _worldGlassPass);
+            _loggedGlass = Mathf.Max(drawn, 8) * 2;
+            _sceneLogs++;
+            EnvgFusionPlugin.Log?.LogInfo("F-PANO: " + drawn + " glass draw(s) in the thermal picture (merged windows, single panes, broken pieces, the scope's lens)");
         }
     }
 
-    private static void ClearWorldGlass()
+    private static void CopyMain(Camera main, RenderTexture normals, RenderTexture depth, RenderTexture albedo, Vector2 jitter)
     {
-        if (_glassGb != null && _glassGbCamera != null)
-            _glassGbCamera.RemoveCommandBuffer(CameraEvent.AfterGBuffer, _glassGb);
-        _glassGbCamera = null;
-        _glassGb?.Clear();
-    }
-
-    private static void CopyMain(Camera source, Camera main, RenderTexture picture, RenderTexture normals, RenderTexture depth, RenderTexture albedo, RenderTexture specular, Vector2 jitter)
-    {
-        FillWorldGlass(source);
-        if (_mainCopy == null || _mainCopyCamera != source)
+        CopySurfaces(main, normals, albedo, jitter);
+        if (_mainCopy == null || _mainCopyCamera != main)
         {
             if (_mainCopy != null && _mainCopyCamera != null)
                 _mainCopyCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha, _mainCopy);
             _mainCopy ??= new CommandBuffer { name = "Justachae F-PANO scene copy" };
-            source.AddCommandBuffer(CameraEvent.BeforeForwardAlpha, _mainCopy);
-            _mainCopyCamera = source;
+            main.AddCommandBuffer(CameraEvent.BeforeForwardAlpha, _mainCopy);
+            _mainCopyCamera = main;
         }
         _mainCopy.Clear();
-        _mainCopy.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
-        // (the lens camera's picture is the crop itself: one sensor pixel is 1 / its size)
-        _mainCopy.SetGlobalVector(SrcCropId, new Vector4(0f, 0f, 1f, 1f));
-        _mainCopy.SetGlobalVector(FootprintId, new Vector4(1f / normals.width, 1f / normals.height, 0f, 0f));
-        _mainCopy.Blit(BuiltinRenderTextureType.CameraTarget, picture, Material, 25);
-        _mainCopy.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
-        _mainCopy.Blit(BuiltinRenderTextureType.GBuffer0, albedo, Material, 25);
-        _mainCopy.Blit(BuiltinRenderTextureType.GBuffer1, specular, Material, 25);
+        SourceIn(_mainCopy, normals, jitter);
         _mainCopy.Blit(normals, depth, Material, 12);
         DrawBodies(_mainCopy);
-        DrawGlass(_mainCopy, depth, jitter);
+        LayGlass(_mainCopy, normals, depth, albedo);
         _mainCopy.SetGlobalVector(JitterId, Vector4.zero);
-        _mainCopy.SetGlobalVector(SrcCropId, Vector4.zero);
 
-        // the motion of people: the main camera's own vectors (the lens camera, rendered by hand, has none worth the
-        // name), at the same place on the screen through the crop
+        // the motion of people: the main camera's own vectors, through the crop
         if ((main.depthTextureMode & DepthTextureMode.MotionVectors) == 0)
             main.depthTextureMode |= DepthTextureMode.MotionVectors | DepthTextureMode.Depth;
         if (_motionCopy == null || _motionCamera != main)
@@ -2170,7 +1740,6 @@ internal static class EnvgFusion
         }
         _motionCopy.Clear();
         _motionCopy.SetGlobalVector(JitterId, Vector4.zero);
-        _motionCopy.SetGlobalVector(SrcCropId, Vector4.zero);
         _motionCopy.SetGlobalVector(FootprintId, Vector4.zero);
         _motionCopy.Blit(BuiltinRenderTextureType.MotionVectors, Motion!, Material, 25);
         _motionReady = true;

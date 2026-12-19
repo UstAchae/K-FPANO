@@ -52,7 +52,7 @@ public static class EnvgPreview
             Picture = Load(dump, "picture", RenderTextureFormat.ARGBHalf),
             Normals = Load(dump, "normals", RenderTextureFormat.ARGB32),
             Albedo = Load(dump, "albedo", RenderTextureFormat.ARGB32),
-            Specular = Load(dump, "specular", RenderTextureFormat.ARGB32),
+           
             Depth = Load(dump, "depth", RenderTextureFormat.RGFloat),
             Body = Load(dump, "body", RenderTextureFormat.RHalf),
             Heat2x = New(fw, fh, RenderTextureFormat.ARGBHalf),
@@ -76,7 +76,7 @@ public static class EnvgPreview
             LocalSquare = New(fw, fh, RenderTextureFormat.ARGBFloat),
             LocalMoments = New(fw, fh, RenderTextureFormat.ARGBFloat),
             Ridge = New(fw, fh, RenderTextureFormat.ARGBHalf),
-            LitSoft = New(fw, fh, RenderTextureFormat.ARGBHalf),
+            
             AlbedoSoft = New(fw, fh, RenderTextureFormat.ARGBHalf),
             MotionReady = false,
             Width = width,

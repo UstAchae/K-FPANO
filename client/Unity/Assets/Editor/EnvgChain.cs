@@ -9,11 +9,11 @@ using UnityEngine.Rendering;
 internal sealed class EnvgChainInput
 {
     // the scene, at the processing size
-    public RenderTexture? Picture, Normals, Depth, Albedo, Specular, Body;
+    public RenderTexture? Picture, Normals, Depth, Albedo, Body;
     // working textures, at the processing size
     public RenderTexture? HeatBase, GrassMask;
     public RenderTexture? Heat2x, Seams, GeoSource, GeoAcross, GeoNear, GeoFar, NormalsSoft, Foliage, HistoryB, Blurred, Surround, Across, Edges, Presence,
-        Density, Glow, LocalSquare, LocalMoments, Ridge, LitSoft, AlbedoSoft;
+        Density, Glow, LocalSquare, LocalMoments, Ridge, AlbedoSoft;
     // temporal smoothing (the game's motion vectors and the edge strength followed in time)
     public RenderTexture? Motion, EdgeHistA, EdgeHistB;
     public bool MotionReady;
@@ -44,7 +44,6 @@ internal static class EnvgChain
     private static readonly int BlurId = Shader.PropertyToID("_EnvgBlur");
     private static readonly int NormalsId = Shader.PropertyToID("_EnvgNormals");
     private static readonly int AlbedoId = Shader.PropertyToID("_EnvgAlbedo");
-    private static readonly int SpecularId = Shader.PropertyToID("_EnvgSpecular");
     private static readonly int DepthId = Shader.PropertyToID("_EnvgDepth");
     private static readonly int BodyId = Shader.PropertyToID("_EnvgBody");
     private static readonly int CamToWorldId = Shader.PropertyToID("_EnvgCamToWorld");
@@ -60,7 +59,6 @@ internal static class EnvgChain
     private static readonly int FoliageWideId = Shader.PropertyToID("_EnvgFoliageWide");
     private static RenderTexture? _foliageWide, _foliageWideAcross;
     private static readonly int FoliageStepId = Shader.PropertyToID("_EnvgFoliageStep");
-    private static readonly int LitSoftId = Shader.PropertyToID("_EnvgLitSoft");
     private static readonly int AlbedoSoftId = Shader.PropertyToID("_EnvgAlbedoSoft");
     private static readonly int ReduceId = Shader.PropertyToID("_EnvgReduce");
     private static readonly int HistoryId = Shader.PropertyToID("_EnvgHistory");
@@ -248,10 +246,9 @@ internal static class EnvgChain
     internal static void Fill(CommandBuffer cb, Material m, EnvgChainInput t)
     {
         int fineWidth = t.Width * t.Oversample, fineHeight = t.Height * t.Oversample;
-        // our own long-wave picture from the deferred buffers: the lit picture, diffuse and specular colour, normals, depth
+        // our own long-wave picture from the deferred buffers: diffuse colour, normals, depth
         cb.SetGlobalTexture(NormalsId, t.Normals);
         cb.SetGlobalTexture(AlbedoId, t.Albedo);
-        cb.SetGlobalTexture(SpecularId, t.Specular);
         cb.SetGlobalTexture(DepthId, t.Depth);
         if (t.Body != null)
             cb.SetGlobalTexture(BodyId, t.Body);
@@ -286,9 +283,6 @@ internal static class EnvgChain
         }
         else
             cb.SetGlobalTexture(NormalsSoftId, t.GeoFar);
-        // the light absorbed is averaged over a few pixels (heat spreads sideways in a wall): no pattern of paint shows
-        Blur(cb, m, t.Picture!, t.LitSoft!, 3f, fineWidth, fineHeight, t.Across!, true);
-        cb.SetGlobalTexture(LitSoftId, t.LitSoft);
         Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * t.Oversample, fineWidth, fineHeight, t.Across!, true);
         cb.SetGlobalTexture(AlbedoSoftId, t.AlbedoSoft);
         // foliage: where rough surfaces crowd (a crown, a bush), over about five pixels

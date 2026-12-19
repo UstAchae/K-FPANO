@@ -53,13 +53,13 @@ public static class EnvgPerfTest
     // the chain with the full-size wide blurs and with the half-size ones: their time and how far their results differ
     public static void Compare()
     {
-        var names = new[] { "NormalsSoft.a", "AlbedoSoft.g", "LitSoft.g", "HeatBase.a", "LocalMoments.r", "Density.r", "Glow.r", "HistoryB.r", "Ridge.r (lines)" };
+        var names = new[] { "NormalsSoft.a", "AlbedoSoft.g", "HeatBase.a", "LocalMoments.r", "Density.r", "Glow.r", "HistoryB.r", "Ridge.r (lines)" };
         float[][]? full = null;
         foreach (bool half in new[] { false, true })
         {
             EnvgChain.HalfWide = half;
             Run();
-            var got = new[] { Read(_t!.NormalsSoft!, 3), Read(_t.AlbedoSoft!, 1), Read(_t.LitSoft!, 1), Read(_t.HeatBase!, 3), Read(_t.LocalMoments!, 0), Read(_t.Density!, 0), Read(_t.Glow!, 0), Read(_t.HistoryB!, 0), Read(_t.Ridge!, 0) };
+            var got = new[] { Read(_t!.NormalsSoft!, 3), Read(_t.AlbedoSoft!, 1), Read(_t.HeatBase!, 3), Read(_t.LocalMoments!, 0), Read(_t.Density!, 0), Read(_t.Glow!, 0), Read(_t.HistoryB!, 0), Read(_t.Ridge!, 0) };
             if (full == null) { full = got; continue; }
             var line = new System.Text.StringBuilder("ENVG_PERF_COMPARE half-size wide blurs against full-size:");
             for (int k = 0; k < names.Length; k++)
@@ -107,14 +107,14 @@ public static class EnvgPerfTest
             }
         var t = new EnvgChainInput
         {
-            Normals = Upload(normals, RenderTextureFormat.ARGB32), Albedo = Upload(albedo, RenderTextureFormat.ARGB32), Specular = Upload(spec, RenderTextureFormat.ARGB32),
+            Normals = Upload(normals, RenderTextureFormat.ARGB32), Albedo = Upload(albedo, RenderTextureFormat.ARGB32),
             Depth = Upload(depth, RenderTextureFormat.RGFloat), Picture = Upload(pic, RenderTextureFormat.ARGBHalf), Body = New(RenderTextureFormat.RHalf),
             Heat2x = New(RenderTextureFormat.ARGBHalf), Seams = New(RenderTextureFormat.ARGBHalf), GeoSource = New(RenderTextureFormat.ARGBFloat), GeoAcross = New(RenderTextureFormat.ARGBFloat),
             GeoNear = New(RenderTextureFormat.ARGBFloat), GeoFar = New(RenderTextureFormat.ARGBFloat), NormalsSoft = New(RenderTextureFormat.ARGBFloat), HeatBase = New(RenderTextureFormat.ARGBHalf),
             GrassMask = New(RenderTextureFormat.RHalf), Foliage = New(RenderTextureFormat.ARGBHalf), HistoryB = New(RenderTextureFormat.ARGBHalf), Blurred = New(RenderTextureFormat.ARGBHalf),
             Surround = New(RenderTextureFormat.ARGBHalf), Across = New(RenderTextureFormat.ARGBHalf), Edges = New(RenderTextureFormat.RHalf), Presence = New(RenderTextureFormat.ARGBHalf),
             Density = NewHalf(RenderTextureFormat.ARGBHalf), Glow = NewHalf(RenderTextureFormat.ARGBHalf), LocalSquare = New(RenderTextureFormat.ARGBFloat), LocalMoments = NewHalf(RenderTextureFormat.ARGBFloat),
-            Ridge = New(RenderTextureFormat.ARGBHalf), LitSoft = New(RenderTextureFormat.ARGBHalf), AlbedoSoft = New(RenderTextureFormat.ARGBHalf),
+            Ridge = New(RenderTextureFormat.ARGBHalf), AlbedoSoft = New(RenderTextureFormat.ARGBHalf),
             Motion = New(RenderTextureFormat.RGHalf), EdgeHistA = New(RenderTextureFormat.RHalf), EdgeHistB = New(RenderTextureFormat.RHalf),
             Width = W, Height = H, Oversample = 1, MotionReady = true, Temporal = 0.8f, HeatTemporal = 0.8f,
             Tan = new Vector2(0.7f, 0.5f), CamToWorld = Matrix4x4.identity, DeltaTime = 1f / 60f,

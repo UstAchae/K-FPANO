@@ -1,84 +1,97 @@
-// The sights' hole in the thermal picture (the user's, 2026-11-14): where the line from the thermal lens through a sight's
-// glass (a scope's lens, a red dot's or holographic sight's window) goes on out through its objective end, the thermal
-// picture is cut and the tubes' picture alone shows. The sight's own shape, from its glass; nothing of the game's reticle
-// or scope mask.
-//
-// Drawn against the lens camera's own depth buffer, the glass pushed on along each pixel's ray (the same pixel, deeper)
-// to just past its own sight's far end (_FpanoSightFar, view depth; 0: 20 cm on): it passes only where nothing opaque
-// lies between the glass and there. In front of the glass (a hand, a helmet) or the sight's own hood or tube inside: no
-// hole. The gun's own parts beyond the sight (a front sight, a rail): hole.
+// What the thermal picture needs drawn besides the main camera's own frame (ThermalScene, the plugin's LayGlass and
+// CopySurfaces): the glass, which long-wave infrared does not pass, as a layer of its own; and where the game's wall
+// paint (decals) lies, to be left out of the thermal picture's copies.
 Shader "Justachae/FPANO/GlassSurface"
 {
     SubShader
     {
+        // the glass in front of the frame's opaque surfaces, the nearest of it: its normal and that it is there; its
+        // distance and that it is there
         Pass
         {
-            ZWrite Off
-            ZTest LEqual
-            Cull Off
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-            float _FpanoSightFar;
-            float4 vert(float4 vertex : POSITION) : SV_POSITION
-            {
-                float3 v = UnityObjectToViewPos(vertex.xyz);
-                float d = max(-v.z, 1e-4);
-                float to = _FpanoSightFar > 0.0 ? max(_FpanoSightFar, d + 0.02) : d + 0.2;
-                v *= to / d;
-                return mul(UNITY_MATRIX_P, float4(v, 1.0));
-            }
-            float4 frag() : SV_Target { return 1; }
-            ENDCG
-        }
-        // window glass on the level (ThermalScene): an even colour into the lens camera's diffuse colour
-        Pass
-        {
-            Name "WORLDGLASS"
-            ZWrite Off
-            ZTest LEqual
-            Cull Off
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-            float4 _ThermalWorldGlass;
-            float4 vert(float4 vertex : POSITION) : SV_POSITION { return UnityObjectToClipPos(vertex.xyz); }
-            float4 frag() : SV_Target { return _ThermalWorldGlass; }
-            ENDCG
-        }
-            // window glass on the level (ThermalScene), into the lens camera's G-buffer: an opaque surface of its own
-        Pass
-        {
-            Name "WORLDGLASSGB"
+            Name "GLASS"
             ZWrite On
             ZTest LEqual
             Cull Off
             CGPROGRAM
+            #pragma target 4.0
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
-            float4 _ThermalWorldGlass;
-            struct v2f { float4 pos : SV_POSITION; float3 n : TEXCOORD0; float3 wp : TEXCOORD1; };
+            Texture2D_float _CameraDepthTexture;
+            struct v2f { float4 pos : SV_POSITION; float3 n : TEXCOORD0; float3 wp : TEXCOORD1; float eye : TEXCOORD2; };
             v2f vert(float4 vertex : POSITION, float3 normal : NORMAL)
             {
                 v2f o;
                 o.pos = UnityObjectToClipPos(vertex.xyz);
                 o.n = UnityObjectToWorldNormal(normal);
-                o.wp = mul(unity_ObjectToWorld, vertex).xyz;
+                o.wp = mul(unity_ObjectToWorld, float4(vertex.xyz, 1)).xyz;
+                o.eye = -mul(UNITY_MATRIX_V, float4(o.wp, 1)).z;
                 return o;
             }
-            void frag(v2f i, out half4 g0 : SV_Target0, out half4 g1 : SV_Target1, out half4 g2 : SV_Target2, out half4 g3 : SV_Target3)
+            void frag(v2f i, out float4 layer : SV_Target0, out float4 far : SV_Target1)
             {
+                float scene = LinearEyeDepth(_CameraDepthTexture.Load(int3(i.pos.xy, 0)).r);
+                clip(scene - i.eye + 0.001 + 0.0005 * i.eye);
                 float3 n = normalize(i.n);
                 if (dot(n, _WorldSpaceCameraPos - i.wp) < 0.0)
                     n = -n;
-                g0 = half4(_ThermalWorldGlass.rgb, 1);
-                g1 = half4(0.04, 0.04, 0.04, 0.5);
-                g2 = half4(n * 0.5 + 0.5, 1);
-                g3 = 0;
+                layer = float4(n * 0.5 + 0.5, 1);
+                far = float4(i.eye, 1, 0, 1);
             }
+            ENDCG
+        }
+        // the decals' cover, as the game's own decal shader has it: the texture's alpha times the colour's alpha (r: how
+        // much of the surface's colour it replaces), times the normals' strength (g); several add up as they are laid
+        // over one another. Merged ones carry both in the vertex.
+        Pass
+        {
+            Name "DECALS"
+            ZWrite Off
+            ZTest LEqual
+            Offset -1, -1
+            Cull Off
+            Blend One OneMinusSrcColor
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            sampler2D _ThermalDecalTex;
+            struct v2f { float4 pos : SV_POSITION; float4 uv : TEXCOORD0; };
+            v2f vert(float4 vertex : POSITION, float4 uv : TEXCOORD0)
+            {
+                v2f o;
+                o.pos = UnityObjectToClipPos(vertex.xyz);
+                o.uv = uv;
+                return o;
+            }
+            float4 frag(v2f i) : SV_Target { return float4(tex2D(_ThermalDecalTex, i.uv.xy).a * i.uv.zw, 0, 0); }
+            ENDCG
+        }
+        // one drawn on its own (on a door): its own mesh, the rest given
+        Pass
+        {
+            Name "DECAL"
+            ZWrite Off
+            ZTest LEqual
+            Offset -1, -1
+            Cull Off
+            Blend One OneMinusSrcColor
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            sampler2D _ThermalDecalTex;
+            float4 _ThermalDecalPlace, _ThermalDecalCover;
+            struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+            v2f vert(float4 vertex : POSITION, float2 uv : TEXCOORD0)
+            {
+                v2f o;
+                o.pos = UnityObjectToClipPos(vertex.xyz);
+                o.uv = uv * _ThermalDecalPlace.xy + _ThermalDecalPlace.zw;
+                return o;
+            }
+            float4 frag(v2f i) : SV_Target { return float4(tex2D(_ThermalDecalTex, i.uv).a * _ThermalDecalCover.xy, 0, 0); }
             ENDCG
         }
     }

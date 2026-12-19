@@ -76,14 +76,14 @@ public static class EnvgTaaTest
             }
         var t = new EnvgChainInput
         {
-            Normals = Upload(normals, RenderTextureFormat.ARGB32), Albedo = Upload(albedo, RenderTextureFormat.ARGB32), Specular = Upload(spec, RenderTextureFormat.ARGB32),
+            Normals = Upload(normals, RenderTextureFormat.ARGB32), Albedo = Upload(albedo, RenderTextureFormat.ARGB32),
             Depth = Upload(depth, RenderTextureFormat.RGFloat), Body = New(RenderTextureFormat.RHalf),
             Heat2x = New(RenderTextureFormat.ARGBHalf), Seams = New(RenderTextureFormat.ARGBHalf), GeoSource = New(RenderTextureFormat.ARGBFloat), GeoAcross = New(RenderTextureFormat.ARGBFloat),
             GeoNear = New(RenderTextureFormat.ARGBFloat), GeoFar = New(RenderTextureFormat.ARGBFloat), NormalsSoft = New(RenderTextureFormat.ARGBFloat), HeatBase = New(RenderTextureFormat.ARGBHalf),
             GrassMask = New(RenderTextureFormat.RHalf), Foliage = New(RenderTextureFormat.ARGBHalf), HistoryB = New(RenderTextureFormat.ARGBHalf), Blurred = New(RenderTextureFormat.ARGBHalf),
             Surround = New(RenderTextureFormat.ARGBHalf), Across = New(RenderTextureFormat.ARGBHalf), Edges = New(RenderTextureFormat.RHalf), Presence = New(RenderTextureFormat.ARGBHalf),
             Density = New(RenderTextureFormat.ARGBHalf), Glow = New(RenderTextureFormat.ARGBHalf), LocalSquare = New(RenderTextureFormat.ARGBFloat), LocalMoments = New(RenderTextureFormat.ARGBFloat),
-            Ridge = New(RenderTextureFormat.ARGBHalf), LitSoft = New(RenderTextureFormat.ARGBHalf), AlbedoSoft = New(RenderTextureFormat.ARGBHalf),
+            Ridge = New(RenderTextureFormat.ARGBHalf), AlbedoSoft = New(RenderTextureFormat.ARGBHalf),
             Motion = New(RenderTextureFormat.RGHalf), EdgeHistA = New(RenderTextureFormat.RHalf), EdgeHistB = New(RenderTextureFormat.RHalf),
             Width = W, Height = H, Oversample = 1, MotionReady = true, Temporal = 0.8f, HeatTemporal = 0.8f,
             Tan = new Vector2(0.7f, 0.5f), CamToWorld = Matrix4x4.identity, DeltaTime = 1f / 60f,

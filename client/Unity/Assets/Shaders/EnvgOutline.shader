@@ -48,10 +48,6 @@ Shader "Justachae/FPANO/Outline"
     float2 toScreen(float2 cuv) { float4 c = cropOf(_EnvgCrop); return c.xy + cuv * c.zw; }
     float2 toChain(float2 suv) { float4 c = cropOf(_EnvgCrop); return (suv - c.xy) / c.zw; }
     float2 toChainPrev(float2 suv) { float4 c = cropOf(_EnvgCropPrev); return (suv - c.xy) / c.zw; }
-    // where the copies read their source: the main camera's frame through the crop (all 0), or the lens camera's own
-    // picture, which is the crop already (0, 0, 1, 1)
-    float4 _EnvgSrcCrop;
-    float2 toSource(float2 cuv) { return _EnvgSrcCrop.z > 0.0 ? _EnvgSrcCrop.xy + cuv * _EnvgSrcCrop.zw : toScreen(cuv); }
 
     float4 fragCopy(v2f i) : SV_Target
     {
@@ -337,27 +333,6 @@ Shader "Justachae/FPANO/Outline"
     // The thermal lens sits about 13 cm in front of the eye: nothing nearer can be in its view (the goggle's own tubes
     // and eyecups, which the main camera may see for a frame). Those pixels, and a few around them (their edge),
     // show no thermal picture at all. tuv: the thermal textures' uv.
-    // a magnified scope's lens (its picture, the reticle's area): no thermal picture there; screen uv
-    sampler2D _EnvgLensMask;
-    float4 _EnvgLensMask_TexelSize;
-    float4 _EnvgLensMaskOn;   // x: 1 when drawn this frame, yz: this frame's sub-pixel offset (uv)
-    float scopeLens(float2 uv)
-    {
-        if (_EnvgLensMaskOn.x < 0.5)
-            return 0.0;
-        // (drawn by the lens camera, in the thermal picture's own uv)
-        float2 at = toChain(uv) + _EnvgLensMaskOn.yz;
-        // the sights' hole a mask pixel wider all round: its edge moves by up to one with the lens camera's sub-pixel
-        // offset and is softened when read, which left a seam of thermal picture around it (user: "扣掉的区域周围漏缝")
-        float2 t = _EnvgLensMask_TexelSize.xy;
-        float m = tex2D(_EnvgLensMask, at).r;
-        m = max(m, max(tex2D(_EnvgLensMask, at + float2(t.x, 0)).r, tex2D(_EnvgLensMask, at - float2(t.x, 0)).r));
-        m = max(m, max(tex2D(_EnvgLensMask, at + float2(0, t.y)).r, tex2D(_EnvgLensMask, at - float2(0, t.y)).r));
-        m = max(m, max(tex2D(_EnvgLensMask, at + t).r, tex2D(_EnvgLensMask, at - t).r));
-        m = max(m, max(tex2D(_EnvgLensMask, at + float2(t.x, -t.y)).r, tex2D(_EnvgLensMask, at - float2(t.x, -t.y)).r));
-        return saturate(m);
-    }
-
     float beyondLens(float2 tuv)
     {
         const float lensReach = 0.04;   // the goggle's own eyecups at the eye (m); a scope's housing, farther, keeps it
@@ -411,7 +386,7 @@ Shader "Justachae/FPANO/Outline"
         if (field <= 0.0)
             return float4(0, 0, 0, 1);
         float2 tuv = toChain(i.uv);
-        field *= beyondLens(tuv) * (1.0 - scopeLens(i.uv));
+        field *= beyondLens(tuv);
         if (field <= 0.0)
             return float4(0, 0, 0, 1);
         float core = edgeAt(tuv);
@@ -748,7 +723,7 @@ Shader "Justachae/FPANO/Outline"
                 [unroll] for (int y = 0; y < 4; y++)
                     [unroll] for (int x = 0; x < 4; x++)
                     {
-                        float v = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, toSource(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * _EnvgFootprint.xy));
+                        float v = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, toScreen(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * _EnvgFootprint.xy));
                         s[y * 4 + x] = v;
                         sd += v;
                         sx += v * (x - 1.5);
@@ -884,8 +859,6 @@ Shader "Justachae/FPANO/Outline"
             #pragma fragment fragTemperature
             sampler2D _EnvgAlbedo;     // GBuffer0: diffuse colour (a: occlusion)
             sampler2D _EnvgAlbedoSoft; // the same, blurred over a few pixels
-            sampler2D _EnvgLitSoft;    // the lit picture, blurred over a few pixels
-            sampler2D _EnvgSpecular;   // GBuffer1: specular colour (a: smoothness)
             float4x4 _EnvgCamToWorld;
             float4 _EnvgTan;           // xy: tan of half the field of view
             // _EnvgThermo (shared): x air (C), y heating per unit of absorbed light (C), z sky cooling (C), w path (m)
@@ -1157,7 +1130,7 @@ Shader "Justachae/FPANO/Outline"
                 if (field <= 0.0)
                     return float4(0, 0, 0, 0);
                 float2 tuv = toChain(i.uv);
-                field *= beyondLens(tuv) * (1.0 - scopeLens(i.uv));
+                field *= beyondLens(tuv);
                 // the picture in two layers, as a thermal core's detail enhancement makes it: the base (the heat averaged
                 // over one surface only, so no halo crosses an edge), equalized over the display; the detail (the heat
                 // less its base: a face, the gear, the bark), added on top
@@ -1333,7 +1306,7 @@ Shader "Justachae/FPANO/Outline"
                         // to and fro in the fused picture, whose detail boost brings out what is left, the user's video)
                         float2 o = (float2(x, y) - 3.0) * 0.5;   // sensor pixels, -1.5 to 1.5
                         float w = exp(-dot(o, o) / (2.0 * 0.7 * 0.7));
-                        sum += w * tex2D(_MainTex, toSource(i.uv) + _EnvgJitter.xy + o * _EnvgFootprint.xy);
+                        sum += w * tex2D(_MainTex, toScreen(i.uv) + _EnvgJitter.xy + o * _EnvgFootprint.xy);
                         wsum += w;
                     }
                 return sum / wsum;
@@ -1567,7 +1540,7 @@ Shader "Justachae/FPANO/Outline"
                 float c = 0;
                 [unroll] for (int y = 0; y < 4; y++)
                     [unroll] for (int x = 0; x < 4; x++)
-                        c += tex2D(_MainTex, toSource(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * _EnvgFootprint.xy).r > -50.0 ? 1.0 : 0.0;
+                        c += tex2D(_MainTex, toScreen(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * _EnvgFootprint.xy).r > -50.0 ? 1.0 : 0.0;
                 c /= 16.0;
                 return float4(c, c, c, 1);
             }
@@ -1848,6 +1821,77 @@ Shader "Justachae/FPANO/Outline"
                     total += a + b;
                 }
                 return s / total;
+            }
+            ENDCG
+        }
+
+        // 41: the copy of pass 25 with what decals cover left out (_EnvgDecalMask: how much they replace of the colour, r,
+        // and of the normals, g; _EnvgDecalPick: which of the two). The weight left goes with it, for pass 42
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragCopyPainted
+            float4 _EnvgJitter, _EnvgFootprint;
+            sampler2D _EnvgDecalMask;
+            float4 _EnvgDecalPick;
+            float4 fragCopyPainted(v2f i) : SV_Target
+            {
+                float4 sum = 0;
+                float wsum = 0;
+                [unroll] for (int y = 0; y < 7; y++)
+                    [unroll] for (int x = 0; x < 7; x++)
+                    {
+                        float2 o = (float2(x, y) - 3.0) * 0.5;
+                        float w = exp(-dot(o, o) / (2.0 * 0.7 * 0.7));
+                        float2 uv = toScreen(i.uv) + _EnvgJitter.xy + o * _EnvgFootprint.xy;
+                        // (a quarter covered already left out: what is mixed in at a decal's soft edge showed as its outline)
+                        float bare = w * saturate(1.0 - 4.0 * dot(tex2Dlod(_EnvgDecalMask, float4(uv, 0, 0)).rg, _EnvgDecalPick.xy));
+                        sum += float4(tex2Dlod(_MainTex, float4(uv, 0, 0)).rgb * bare, bare);
+                        wsum += w;
+                    }
+                return sum / wsum;
+            }
+            ENDCG
+        }
+
+        // 42: what was left out filled from around it: its own smaller and smaller pictures (mips) laid under it, each as
+        // far as it has bare surface
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragFillPainted
+            float4 fragFillPainted(v2f i) : SV_Target
+            {
+                float4 c = 0;
+                [unroll] for (int l = 0; l < 9; l++)
+                    c += tex2Dlod(_MainTex, float4(i.uv, 0, l)) * (1.0 - saturate(c.a));
+                return float4(c.rgb / max(c.a, 1e-4), 1);
+            }
+            ENDCG
+        }
+
+        // 43: the glass (its layer at the sensor's pixels, weighted by how much of each it covers) over the thermal
+        // picture's copies. _EnvgGlassKind x: 0 the colour (an even one, y), 1 the normals, 2 the distance, 3 nothing seen
+        // through it (the people, the grass)
+        Pass
+        {
+            Blend One OneMinusSrcAlpha
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragGlassOver
+            float4 _EnvgGlassKind;
+            float4 fragGlassOver(v2f i) : SV_Target
+            {
+                float4 g = tex2D(_MainTex, i.uv);
+                if (_EnvgGlassKind.x < 0.5)
+                    return float4(_EnvgGlassKind.yyy * g.a, g.a);
+                if (_EnvgGlassKind.x < 1.5)
+                    return g;
+                if (_EnvgGlassKind.x < 2.5)
+                    return float4(g.r, 0, 0, g.g);
+                return float4(0, 0, 0, g.a);
             }
             ENDCG
         }
