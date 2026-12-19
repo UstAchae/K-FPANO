@@ -5,8 +5,10 @@ using UnityEngine.Rendering;
 
 namespace EnvgFusion;
 
-// The sights on the gun in the hands, drawn a step later than the rest of the frame: after the thermal picture has taken
-// its copies of the surfaces, so the thermal picture has what stands behind them (the user's, 2026-12-19: "改成热像里也能看到瞄具后面").
+// The thermal picture sees through the glass of the red dots and holographic sights on the gun in the hands, and only
+// through the glass: the housing hides what is behind it (the user's, 2026-12-19: "瞄具要改成只有玻璃里面能看到后面").
+// Most windows are drawn after the opaque scene and are not in its copies at all. Some are drawn with it (the EOTech's
+// back lens): those are drawn a step later, after the thermal picture has taken its copies.
 // Nothing is drawn twice and the game's own picture is the same: the same material pass into the same buffers, at the end
 // of the G-buffer step, before the game's decals, its reflections and its lights; shadows, motion and depth as ever.
 // Each material is a copy of the game's with its G-buffer pass left out while the main camera draws (the game's own one
@@ -32,9 +34,9 @@ internal static class SightLayer
 
     internal static int Count => _parts.Count;
 
-    // ---- which they are: the sights the game aims the gun in the hands through (its own list; irons have no model of
-    // their own in it), each with the mounts it stands on as far as they are fitted in a sight's slot; what is fitted
-    // into any other slot of theirs is left. Collected when the list changes ----
+    // ---- which they are: the glass faces of the sights the game aims the gun in the hands through (its own list),
+    // each sight's own model only. A magnified scope is left as it is: its lens shows its own picture. Collected when
+    // the list changes ----
     internal static System.Action<string>? Note;
     private static readonly List<ScopePrefabCache> _sights = new List<ScopePrefabCache>(), _listed = new List<ScopePrefabCache>();
     private static readonly List<Renderer> _found = new List<Renderer>();
@@ -46,7 +48,7 @@ internal static class SightLayer
     private static int _tries;
 
     private static bool IsSlot(Transform t) => t.name.StartsWith("mod_", System.StringComparison.OrdinalIgnoreCase) && !t.name.StartsWith("mod_aim", System.StringComparison.OrdinalIgnoreCase);
-    private static bool IsSightSlot(Transform t) => t.name.StartsWith("mod_scope", System.StringComparison.OrdinalIgnoreCase);
+    private static bool Named(string name) => name.IndexOf("linza", System.StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("lens", System.StringComparison.OrdinalIgnoreCase) >= 0;
 
     // at the start of the main camera's frame: how many of their parts are drawn late in it
     internal static int Frame(EFT.Player? player)
@@ -78,23 +80,15 @@ internal static class SightLayer
     private static void Collect(Transform sight)
     {
         Transform root = sight;
-        for (int k = 0; k < 24 && root.parent != null; k++)
-        {
-            if (IsSlot(root.parent))
-            {
-                // fitted in a sight's slot of a mount that is itself in a sight's slot: the mount too
-                Transform? up = IsSightSlot(root.parent) ? root.parent.parent : null;
-                while (up != null && up.parent != null && !IsSlot(up.parent))
-                    up = up.parent;
-                if (up == null || up.parent == null || !IsSightSlot(up.parent))
-                    break;
-                root = up;
-                continue;
-            }
+        for (int k = 0; k < 24 && root.parent != null && !IsSlot(root.parent); k++)
             root = root.parent;
-        }
         if (root.parent == null)
             return;   // (not on a gun)
+        root.GetComponentsInChildren(true, _optics);
+        bool magnified = _optics.Count > 0;
+        _optics.Clear();
+        if (magnified)
+            return;
         _skip.Clear();
         root.GetComponentsInChildren(true, _lods);
         foreach (LODGroup g in _lods)
@@ -109,27 +103,22 @@ internal static class SightLayer
                     if (r != null)
                         _skip.Remove(r);
         }
-        // (the lens the game aims through stays: it shows the scope's own picture, and covers the thermal one)
-        root.GetComponentsInChildren(true, _optics);
-        foreach (OpticSight optic in _optics)
-            if (optic.LensRenderer != null)
-                _skip.Add(optic.LensRenderer);
         root.GetComponentsInChildren(true, _found);
-        int taken = 0, left = 0;
+        int taken = 0;
         foreach (Renderer r in _found)
         {
             if (r is not MeshRenderer || _skip.Contains(r))
                 continue;
             bool other = false;
             for (Transform? t = r.transform; t != null && t != root && !other; t = t.parent)
-                other = IsSlot(t) && !IsSightSlot(t);
+                other = IsSlot(t);
             if (other)
                 continue;
-            if (Take(r)) taken++; else left++;
+            if (Take(r)) taken++;
         }
-        _found.Clear(); _lods.Clear(); _optics.Clear(); _skip.Clear();
+        _found.Clear(); _lods.Clear(); _skip.Clear();
         if (_noted.Add(root.name))
-            Note?.Invoke("the thermal picture looks past the sight " + root.name + " (in " + root.parent.name + "): " + taken + " part(s) drawn after its copies, " + left + " left as they are");
+            Note?.Invoke("the sight " + root.name + ": the thermal picture sees through its glass only; " + taken + " glass part(s) drawn with the opaque scene, put after its copies");
     }
 
     internal static bool Take(Renderer r)
@@ -143,9 +132,9 @@ internal static class SightLayer
         for (int i = 0; i < game.Length; i++)
         {
             Material? m = game[i];
-            if (m == null || m.renderQueue > 2500)
+            if (m == null || m.renderQueue > 2500 || !(Named(r.name) || Named(m.name)))
                 continue;
-            part.Solid[i] = true;
+            part.Solid[i] = true;   // (a glass face)
             int pass = -1;
             for (int p = 0; p < m.passCount && pass < 0; p++)
                 if (string.Equals(m.shader.FindPassTagValue(p, LightMode).name, "Deferred", System.StringComparison.OrdinalIgnoreCase))
