@@ -169,6 +169,23 @@ Shader "Justachae/FPANO/Outline"
         return s;
     }
 
+    // The frame's own samples round a point of the thermal picture, each weighted by how near it lies (a gaussian, the
+    // optics' blur): each of the 4 x 4 round it as it is. At 24 pixels a degree the thermal picture is finer than the
+    // frame (DLSS draws 1707 across, 0.7 of a sample to a thermal pixel): reading between the samples blurred them
+    // once more, and the detail the frames' sub-pixel offsets bring over time was lost (offline, 2026-12-19: 4.6 percent
+    // of the finest detail kept at 16 a degree, 10.9 at 24 read between samples, 14.3 so; no more flicker).
+    // sigma: 0.47 of a sample, or 0.6 of a thermal pixel where the samples are the finer
+    float2 sampleAt(float2 uv, float2 footprint, out float2 first, out float fall)
+    {
+        float2 size = _MainTex_TexelSize.zw;
+        float2 at = uv * size;
+        first = floor(at - 0.5) - 0.5;
+        float s = max(0.47, 0.6 * footprint.x * size.x);
+        fall = -0.5 / (s * s);
+        return at;
+    }
+    float4 _EnvgGrain;        // x: the thermal picture's pixels to a sixteenth of a degree (0: not given, 1)
+    float grain() { return _EnvgGrain.x > 0.0 ? _EnvgGrain.x : 1.0; }
     sampler2D _EnvgDensity;   // how much of the area around is lines (the line presence blurred wide)
     sampler2D _EnvgGlow;      // the line presence blurred a little
     float4 _EnvgDeclutter;    // x: strength, y: the line density above which lines are dimmed
@@ -245,7 +262,7 @@ Shader "Justachae/FPANO/Outline"
         {
             [unroll] for (int x = -1; x <= 1; x++)
             {
-                float dp = tex2Dlod(_EnvgDepthPrev, float4(previous + float2(x, y) * _EnvgHistSize.xy, 0, 0)).r;
+                float dp = tex2Dlod(_EnvgDepthPrev, float4(previous + float2(x, y) * _EnvgHistSize.xy * grain(), 0, 0)).r;
                 dp = dp <= 0.0 ? 1e5 : dp;
                 dlo = min(dlo, dp);
                 dhi = max(dhi, dp);
@@ -283,7 +300,7 @@ Shader "Justachae/FPANO/Outline"
     // one. Within it, the history holds and the frames keep being averaged. (_MainTex: this frame's heat.)
     float4 spreadAround(float2 uv)
     {
-        float2 t = _MainTex_TexelSize.xy;
+        float2 t = _MainTex_TexelSize.xy * grain();   // (the neighbourhood kept at its angle)
         float4 m1 = 0, m2 = 0;
         [unroll] for (int y = -2; y <= 2; y++)
         {
@@ -299,7 +316,7 @@ Shader "Justachae/FPANO/Outline"
     }
     bool historyHolds(float2 uv, float2 previous)
     {
-        float2 t = _MainTex_TexelSize.xy;
+        float2 t = _MainTex_TexelSize.xy * grain();   // (the neighbourhood kept at its angle)
         float m1 = 0, m2 = 0;
         [unroll] for (int y = -2; y <= 2; y++)
         {
@@ -392,10 +409,10 @@ Shader "Justachae/FPANO/Outline"
         float core = edgeAt(tuv);
         // the glow around each line, as the overlay's bright lines bloom in the eyepiece: the lines blurred (a few
         // pixels), not a ring of shifted copies (which drew a crosshatch into every line)
-        float halo = saturate(tex2D(_EnvgGlow, tuv).r * 5.0);
+        float halo = saturate(tex2D(_EnvgGlow, tuv).r * 5.0 * grain());
         // declutter: where lines crowd (foliage, every leaf an edge) each line is dimmed in proportion, so a tree is
         // a textured mass rather than a solid glare; a line on its own keeps its full strength
-        float density = tex2D(_EnvgDensity, tuv).r;
+        float density = tex2D(_EnvgDensity, tuv).r * grain();   // (a line is one pixel of the finer picture)
         float keep = lerp(1.0, saturate(_EnvgDeclutter.y / max(density, 1e-3)), _EnvgDeclutter.x);
         float3 col = (_EnvgCore.rgb * core + _EnvgHalo.rgb * halo * _EnvgParams.w) * keep * _EnvgParams.z * heatBrightness(tuv);
         // the overlay display saturates softly: brighter lines grow whiter at the core but keep their copper colour
@@ -1293,23 +1310,22 @@ Shader "Justachae/FPANO/Outline"
             #pragma fragment fragCopyJitter
             float4 _EnvgJitter;
             float4 _EnvgFootprint;   // xy: one sensor pixel (uv): the detector integrates over its area
-            // The thermal lens's own blur before the detector, as a real one has it: a gaussian of 0.7 of a sensor pixel
-            // (sigma), taken over a sensor pixel and a half around each one. The mean over the pixel's own area alone (a
-            // box) let detail finer than a pixel through, and as the head swayed a fraction of a pixel each frame (with no
-            // history any more) thin lines broke into dashes running to and fro and far things shimmered (the user's,
-            // 2026-11-27); what the optics do not pass cannot alias.
             float4 fragCopyJitter(v2f i) : SV_Target
             {
+                float2 uv = toScreen(i.uv) + _EnvgJitter.xy;
+                if (_EnvgFootprint.x <= 0.0)
+                    return tex2Dlod(_MainTex, float4(uv, 0, 0));
+                float2 first; float fall;
+                float2 at = sampleAt(uv, _EnvgFootprint.xy, first, fall);
                 float4 sum = 0;
                 float wsum = 0;
-                [unroll] for (int y = 0; y < 7; y++)
-                    [unroll] for (int x = 0; x < 7; x++)
+                [unroll] for (int y = 0; y < 4; y++)
+                    [unroll] for (int x = 0; x < 4; x++)
                     {
-                        // (sigma 0.7 of a sensor pixel, taps out to 1.5: at 0.5 thin lines still broke into dashes running
-                        // to and fro in the fused picture, whose detail boost brings out what is left, the user's video)
-                        float2 o = (float2(x, y) - 3.0) * 0.5;   // sensor pixels, -1.5 to 1.5
-                        float w = exp(-dot(o, o) / (2.0 * 0.7 * 0.7));
-                        sum += w * tex2D(_MainTex, toScreen(i.uv) + _EnvgJitter.xy + o * _EnvgFootprint.xy);
+                        float2 c = first + float2(x, y);
+                        float2 d = c - at;
+                        float w = exp(fall * dot(d, d));
+                        sum += w * tex2Dlod(_MainTex, float4(c / _MainTex_TexelSize.zw, 0, 0));
                         wsum += w;
                     }
                 return sum / wsum;
@@ -1390,7 +1406,7 @@ Shader "Justachae/FPANO/Outline"
             float4 _EnvgTemporal;         // x: the share of the history
             float4 fragTemporal(v2f i) : SV_Target
             {
-                float2 t = _MainTex_TexelSize.xy;
+                float2 t = _MainTex_TexelSize.xy * grain();   // (the neighbourhood kept at its angle)
                 float c = tex2D(_MainTex, i.uv).r;
                 float lo = c, hi = c;
                 [unroll] for (int y = -1; y <= 1; y++)
@@ -1418,7 +1434,7 @@ Shader "Justachae/FPANO/Outline"
                 // line carried over many frames that way spreads and drops under the threshold: lines thinned while
                 // turning. Moving, the picture is the frame's own; the heat under it is already settled (pass 36).
                 float moved = length((previous - i.uv) * _EnvgHistSize.zw);
-                float v = lerp(c, h, _EnvgTemporal.x * saturate(1.0 - moved / 1.5));
+                float v = lerp(c, h, _EnvgTemporal.x * saturate(1.0 - moved / (1.5 * grain())));
                 return float4(v, v, v, 1);
             }
             ENDCG
@@ -1680,7 +1696,7 @@ Shader "Justachae/FPANO/Outline"
             sampler2D _EnvgMotion;
             float4 fragHeatTemporal(v2f i) : SV_Target
             {
-                float2 t = _MainTex_TexelSize.xy;
+                float2 t = _MainTex_TexelSize.xy * grain();   // (the neighbourhood kept at its angle)
                 float4 c = tex2D(_MainTex, i.uv);
                 float4 lo = c, hi = c;
                 [unroll] for (int y = -1; y <= 1; y++)
@@ -1714,7 +1730,7 @@ Shader "Justachae/FPANO/Outline"
                     n = n >= 0.0 ? min(n, HeatFrames) : 0.0;   // (nothing valid there: none)
                     // (fewer frames held while the picture moves: each is fetched between pixels, and many such
                     // fetches soften it; still, all of them)
-                    float moved = length((previous - i.uv) * _EnvgHistSize.zw);
+                    float moved = length((previous - i.uv) * _EnvgHistSize.zw) / grain();   // (in sixteenths of a degree)
                     // (a few frames only once it moves at all, as the game's TAA keeps about a fifth of each new frame:
                     // the picture moves a fraction of a pixel every frame with K-3PS-C's eyepieces (the head sways,
                     // 0.1-0.4 px a frame), and at up to 32 frames, each fetched between pixels, the history smeared
@@ -1840,17 +1856,20 @@ Shader "Justachae/FPANO/Outline"
             float4 _EnvgDecalPick;
             float4 fragCopyPainted(v2f i) : SV_Target
             {
+                float2 first; float fall;
+                float2 at = sampleAt(toScreen(i.uv) + _EnvgJitter.xy, _EnvgFootprint.xy, first, fall);
                 float4 sum = 0;
                 float wsum = 0;
-                [unroll] for (int y = 0; y < 7; y++)
-                    [unroll] for (int x = 0; x < 7; x++)
+                [unroll] for (int y = 0; y < 4; y++)
+                    [unroll] for (int x = 0; x < 4; x++)
                     {
-                        float2 o = (float2(x, y) - 3.0) * 0.5;
-                        float w = exp(-dot(o, o) / (2.0 * 0.7 * 0.7));
-                        float2 uv = toScreen(i.uv) + _EnvgJitter.xy + o * _EnvgFootprint.xy;
+                        float2 c = first + float2(x, y);
+                        float2 d = c - at;
+                        float w = exp(fall * dot(d, d));
+                        float4 uv = float4(c / _MainTex_TexelSize.zw, 0, 0);
                         // (a quarter covered already left out: what is mixed in at a decal's soft edge showed as its outline)
-                        float bare = w * saturate(1.0 - 4.0 * dot(tex2Dlod(_EnvgDecalMask, float4(uv, 0, 0)).rg, _EnvgDecalPick.xy));
-                        sum += float4(tex2Dlod(_MainTex, float4(uv, 0, 0)).rgb * bare, bare);
+                        float bare = w * saturate(1.0 - 4.0 * dot(tex2Dlod(_EnvgDecalMask, uv).rg, _EnvgDecalPick.xy));
+                        sum += float4(tex2Dlod(_MainTex, uv).rgb * bare, bare);
                         wsum += w;
                     }
                 return sum / wsum;

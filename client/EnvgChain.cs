@@ -18,6 +18,9 @@ internal sealed class EnvgChainInput
     public RenderTexture? Motion, EdgeHistA, EdgeHistB;
     public bool MotionReady;
     public int Width, Height, Oversample = 1;
+    // how fine the pixels are: this many to a sixteenth of a degree. What is so many pixels wide to look right (the
+    // glow, the averages round a point) was set at 16 pixels a degree, and keeps its angle by this
+    public float Grain = 1f;
     public Matrix4x4 CamToWorld = Matrix4x4.identity;
     public Vector2 Tan = Vector2.one;
     public float DeltaTime = 1f / 60f;
@@ -103,6 +106,7 @@ internal static class EnvgChain
     private static readonly int DepthPrevId = Shader.PropertyToID("_EnvgDepthPrev");
     // how many frames the heat's history holds, per pixel (pass 38), ping-pong with the history
     private static RenderTexture? _countA, _countB;
+    private static readonly int GrainId = Shader.PropertyToID("_EnvgGrain");
     private static int _lastFrame = -1;
     private static readonly int HeatCountId = Shader.PropertyToID("_EnvgHeatCount"), HistSizeId = Shader.PropertyToID("_EnvgHistSize");
     private static readonly int HeatHistoryId = Shader.PropertyToID("_EnvgHeatHistory");
@@ -246,6 +250,8 @@ internal static class EnvgChain
     internal static void Fill(CommandBuffer cb, Material m, EnvgChainInput t)
     {
         int fineWidth = t.Width * t.Oversample, fineHeight = t.Height * t.Oversample;
+        float wide = t.Grain * t.Oversample;
+        cb.SetGlobalVector(GrainId, new Vector4(wide, 0f, 0f, 0f));
         // our own long-wave picture from the deferred buffers: diffuse colour, normals, depth
         cb.SetGlobalTexture(NormalsId, t.Normals);
         cb.SetGlobalTexture(AlbedoId, t.Albedo);
@@ -268,38 +274,43 @@ internal static class EnvgChain
         cb.SetGlobalVector(Thermo2Id, new Vector4(t.ResidualHeat, t.BodyHeat, t.GroundPatches, t.NativeMethod ? (t.NativeGrass ? 2f : 1f) : 0f));
         // only the sun heats surfaces enough to show (lamps and torches don't): the light's heating is scaled by daylight
         cb.SetGlobalVector(ThermoId, new Vector4(t.Air, t.LightHeating * t.Daylight, t.SkyCooling, 800f));
-        // the geometric source (normals, inverse depth) smoothed by one and by two pixels, for smooth geometric edges
-        // and for the temperature (surface orientation without the textures' bumps); in full floats
-        Step(cb, t.Picture, t.GeoSource, m, 18);
-        Blur(cb, m, t.GeoSource!, t.GeoNear!, 0.5f, fineWidth, fineHeight, t.GeoAcross!);
-        Blur(cb, m, t.GeoNear!, t.GeoFar!, 0.8660254f, fineWidth, fineHeight, t.GeoAcross!);
-        cb.SetGlobalTexture(GeoNearId, t.GeoNear);
-        cb.SetGlobalTexture(GeoFarId, t.GeoFar);
-        // and over several pixels, for how much of the sky a surface sees (a crown as one mass, not its leaf cards)
-        if (t.NormalsSoft != null)
+        // the shapes' outlines (and the foliage, which only they ask about): worked out only where they are drawn. They
+        // are off (几何轮廓强度 0), and were worked out every frame all the same
+        if (t.GeometryEdges > 0f || !t.NativeMethod)
         {
-            Blur(cb, m, t.GeoFar!, t.NormalsSoft, 4f * t.Oversample, fineWidth, fineHeight, t.GeoAcross!, true);
-            cb.SetGlobalTexture(NormalsSoftId, t.NormalsSoft);
+            // the geometric source (normals, inverse depth) smoothed by one and by two pixels, for smooth geometric edges
+            // and for the temperature (surface orientation without the textures' bumps); in full floats
+            Step(cb, t.Picture, t.GeoSource, m, 18);
+            Blur(cb, m, t.GeoSource!, t.GeoNear!, 0.5f, fineWidth, fineHeight, t.GeoAcross!);
+            Blur(cb, m, t.GeoNear!, t.GeoFar!, 0.8660254f, fineWidth, fineHeight, t.GeoAcross!);
+            cb.SetGlobalTexture(GeoNearId, t.GeoNear);
+            cb.SetGlobalTexture(GeoFarId, t.GeoFar);
+            // and over several pixels, for how much of the sky a surface sees (a crown as one mass, not its leaf cards)
+            if (t.NormalsSoft != null)
+            {
+                Blur(cb, m, t.GeoFar!, t.NormalsSoft, 4f * wide, fineWidth, fineHeight, t.GeoAcross!, true);
+                cb.SetGlobalTexture(NormalsSoftId, t.NormalsSoft);
+            }
+            else
+                cb.SetGlobalTexture(NormalsSoftId, t.GeoFar);
+            // foliage: where rough surfaces crowd (a crown, a bush), over about five pixels
+            if (t.Foliage != null)
+            {
+                Step(cb, t.Picture, t.Foliage, m, 28);
+                Blur(cb, m, t.Foliage, t.Foliage, 4f * wide, fineWidth, fineHeight, t.Across!);
+                cb.SetGlobalTexture(FoliageId, t.Foliage);
+                // and over a wide area, at a quarter of the size (a road against the gaps between tufts)
+                int qw = Mathf.Max(fineWidth / 4, 8), qh = Mathf.Max(fineHeight / 4, 8);
+                Ensure(ref _foliageWide, qw, qh, RenderTextureFormat.RHalf, "Justachae F-PANO foliage, wide");
+                Ensure(ref _foliageWideAcross, qw, qh, RenderTextureFormat.RHalf, "Justachae F-PANO foliage, wide across");
+                // (the ground's cover only: a tree's crown must not make the ground round its foot count as grass)
+                Step(cb, t.Foliage, _foliageWide, m, 31);
+                Blur(cb, m, _foliageWide!, _foliageWide!, 3f * wide, qw, qh, _foliageWideAcross!);
+                cb.SetGlobalTexture(FoliageWideId, _foliageWide);
+            }
         }
-        else
-            cb.SetGlobalTexture(NormalsSoftId, t.GeoFar);
-        Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * t.Oversample, fineWidth, fineHeight, t.Across!, true);
+        Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * wide, fineWidth, fineHeight, t.Across!, true);
         cb.SetGlobalTexture(AlbedoSoftId, t.AlbedoSoft);
-        // foliage: where rough surfaces crowd (a crown, a bush), over about five pixels
-        if (t.Foliage != null)
-        {
-            Step(cb, t.Picture, t.Foliage, m, 28);
-            Blur(cb, m, t.Foliage, t.Foliage, 4f * t.Oversample, fineWidth, fineHeight, t.Across!);
-            cb.SetGlobalTexture(FoliageId, t.Foliage);
-            // and over a wide area, at a quarter of the size (a road against the gaps between tufts)
-            int qw = Mathf.Max(fineWidth / 4, 8), qh = Mathf.Max(fineHeight / 4, 8);
-            Ensure(ref _foliageWide, qw, qh, RenderTextureFormat.RHalf, "Justachae F-PANO foliage, wide");
-            Ensure(ref _foliageWideAcross, qw, qh, RenderTextureFormat.RHalf, "Justachae F-PANO foliage, wide across");
-            // (the ground's cover only: a tree's crown must not make the ground round its foot count as grass)
-            Step(cb, t.Foliage, _foliageWide, m, 31);
-            Blur(cb, m, _foliageWide!, _foliageWide!, 3f, qw, qh, _foliageWideAcross!);
-            cb.SetGlobalTexture(FoliageWideId, _foliageWide);
-        }
         Step(cb, t.Picture, t.Heat2x, m, 14);
         // seams between meshes that see no surface are filled from the surfaces around; the geometric edges into g
         Step(cb, t.Heat2x, t.Seams, m, 16);
@@ -354,7 +365,7 @@ internal static class EnvgChain
         // the base layer for the fused display: the heat averaged over one surface (about three pixels), into alpha
         if (t.HeatBase != null)
         {
-            Blur(cb, m, t.HistoryB, t.HeatBase, 3f * t.Oversample, fineWidth, fineHeight, t.Across!, true);
+            Blur(cb, m, t.HistoryB, t.HeatBase, 3f * wide, fineWidth, fineHeight, t.Across!, true);
             Step(cb, t.HeatBase, t.HistoryB, m, 30);
             // and a small copy of the base for the histogram (read back to the CPU)
             HeSmall = Ensure(ref _heSmall, HeWidth, HeHeight, RenderTextureFormat.RFloat, "Justachae F-PANO histogram source");
@@ -390,7 +401,7 @@ internal static class EnvgChain
         cb.SetGlobalTexture(SurroundId, t.Surround);
         // the heat's local mean and mean square (about twelve processing pixels) for local contrast
         Step(cb, t.HistoryB, t.LocalSquare, m, 20);
-        Blur(cb, m, t.LocalSquare!, t.LocalMoments!, 6f * t.Oversample, fineWidth, fineHeight, t.Across!);
+        Blur(cb, m, t.LocalSquare!, t.LocalMoments!, 6f * wide, fineWidth, fineHeight, t.Across!);
         cb.SetGlobalTexture(LocalId, t.LocalMoments);
         // heat edges and geometric edges as one set of lines
         cb.SetGlobalTexture(GeometryId, t.HistoryB);
@@ -419,8 +430,8 @@ internal static class EnvgChain
         Step(cb, followed, t.Ridge, m, 26);
         // how crowded the lines are around each point, and their glow
         Step(cb, t.Ridge, t.Presence);
-        Blur(cb, m, t.Presence!, t.Density!, 3f * t.Oversample, fineWidth, fineHeight, t.Across!);
-        Blur(cb, m, t.Presence!, t.Glow!, 2.5f * t.Oversample, fineWidth, fineHeight, t.Across!);
+        Blur(cb, m, t.Presence!, t.Density!, 3f * wide, fineWidth, fineHeight, t.Across!);
+        Blur(cb, m, t.Presence!, t.Glow!, 2.5f * wide, fineWidth, fineHeight, t.Across!);
         cb.SetGlobalTexture(GlowId, t.Glow);
         cb.SetGlobalTexture(DensityId, t.Density);
         cb.SetGlobalVector(DeclutterId, new Vector4(t.Declutter, 0.07f, 0f, 0f));

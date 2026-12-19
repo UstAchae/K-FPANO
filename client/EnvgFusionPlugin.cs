@@ -24,14 +24,16 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.103";
+    public const string Version = "0.2.104";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
     internal static ManualLogSource? Log;
     internal static ConfigEntry<bool>? On, WhitePhosphor;
     internal static ConfigEntry<float>? GrassAmount, ThermalField, Latency, MinSpread, BodyHeat, ShapeNeedsHeat, Washout, LineWidth, Brightness, Amount, TubeBrightness, Softness, Glow, Smoothing, AirTemperature, I2Noise, HeatEdges, GeometryEdges, Declutter, LocalContrast;
-    internal static ConfigEntry<float>? SensorResolution;
+    // the thermal picture's pixels to a degree (the user's, 2026-12-19: "提高到 1.5 倍", from 16; no setting any more: the
+    // one in the config files stays at 16 and is not read)
+    internal const float PixelsPerDegree = 24f;
     internal static ConfigEntry<int>? RenderScale;
     internal static ConfigEntry<string>? Show;
     internal const string ShowOutline = "轮廓", ShowFusion = "白热融合", ShowBlackHot = "黑热融合", ShowI2 = "纯夜视";
@@ -92,8 +94,6 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
             new ConfigDescription("由深度和表面朝向得到的外形轮廓有多强。0 是不画。", new AcceptableValueRange<float>(0f, 3f), advanced));
         Glow = Config.Bind(Advanced, "光晕", 0.6f,
             new ConfigDescription("线条周围光晕的强度。", new AcceptableValueRange<float>(0f, 3f), advanced));
-        SensorResolution = Config.Bind(Advanced, "热像角分辨率（像素/度）", 16f,
-            new ConfigDescription("热像每度视场多少像素（真机约 640 像素 / 40°）。", new AcceptableValueRange<float>(4f, 32f), advanced));
         RenderScale = Config.Bind(Advanced, "热像渲染倍数", 1,
             new ConfigDescription("按传感器分辨率的几倍处理。1（默认）像真传感器，细碎的叶子平均成一团，线少而稳；2 细节多、线碎。", new AcceptableValueRange<int>(1, 2), advanced));
         Smoothing = Config.Bind(Advanced, "镜头模糊（像素）", 1f,
@@ -546,6 +546,7 @@ internal static class EnvgFusion
         t.AlbedoSoft = AlbedoSoft; t.Motion = Motion; t.EdgeHistA = EdgeHistA; t.EdgeHistB = EdgeHistB;
         t.MotionReady = _motionReady; t.Frame = Time.frameCount;
         t.Width = width; t.Height = height; t.Oversample = Oversample;
+        t.Grain = EnvgFusionPlugin.PixelsPerDegree / 16f;
         t.CamToWorld = _camToWorld; t.Tan = _tan; t.DeltaTime = Time.unscaledDeltaTime;
         t.Amount = EnvgFusionPlugin.Amount?.Value ?? 1f;
         t.Softness = EnvgFusionPlugin.Softness?.Value ?? 0.4f;
@@ -1283,11 +1284,11 @@ internal static class EnvgFusion
         // the sensor's pixels at the real device's angular resolution over the camera's horizontal field of view
         float aspect = (float)main.pixelWidth / Mathf.Max(main.pixelHeight, 1);
         float across = 2f * Mathf.Atan(Mathf.Tan(main.fieldOfView * 0.5f * Mathf.Deg2Rad) * aspect) * Mathf.Rad2Deg;
-        int wanted = Mathf.Clamp(Mathf.RoundToInt((EnvgFusionPlugin.SensorResolution?.Value ?? 16f) * across), 64, 2560);
+        int wanted = Mathf.Clamp(Mathf.RoundToInt(EnvgFusionPlugin.PixelsPerDegree * across), 64, 4096);
         // The textures keep the size of the widest view seen: aiming narrows the view over a few frames, and sizing
         // the sensor to each frame's view re-allocated every texture (and dropped the history) each of those frames.
         // A narrower view simply gets more pixels per degree. Re-sized only when the setting or the screen changes.
-        int sizedFor = Mathf.RoundToInt((EnvgFusionPlugin.SensorResolution?.Value ?? 16f) * 100f) * 100000
+        int sizedFor = Mathf.RoundToInt(EnvgFusionPlugin.PixelsPerDegree * 100f) * 100000
             + (EnvgFusionPlugin.RenderScale?.Value ?? 1) * 10000 + main.pixelWidth * 7 + main.pixelHeight;
         if (sizedFor != _sizedFor)
         {
