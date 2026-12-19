@@ -18,6 +18,7 @@ internal sealed class EnvgChainInput
     public RenderTexture? Motion, EdgeHistA, EdgeHistB;
     public bool MotionReady;
     public int Width, Height, Oversample = 1;
+    public bool Lines = true;   // the mode draws the edges as lines; else only the heat is shown, and nothing past it is worked out
     // how fine the pixels are: this many to a sixteenth of a degree. What is so many pixels wide to look right (the
     // glow, the averages round a point) was set at 16 pixels a degree, and keeps its angle by this
     public float Grain = 1f;
@@ -309,8 +310,11 @@ internal static class EnvgChain
                 cb.SetGlobalTexture(FoliageWideId, _foliageWide);
             }
         }
-        Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * wide, fineWidth, fineHeight, t.Across!, true);
-        cb.SetGlobalTexture(AlbedoSoftId, t.AlbedoSoft);
+        if (t.Lines)
+        {
+            Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * wide, fineWidth, fineHeight, t.Across!, true);
+            cb.SetGlobalTexture(AlbedoSoftId, t.AlbedoSoft);
+        }
         Step(cb, t.Picture, t.Heat2x, m, 14);
         // seams between meshes that see no surface are filled from the surfaces around; the geometric edges into g
         Step(cb, t.Heat2x, t.Seams, m, 16);
@@ -377,64 +381,71 @@ internal static class EnvgChain
             Step(cb, heQuarter, heHalf);
             Step(cb, heHalf, _heSmall);
         }
-        // the gain control: the picture's mean and spread over the surfaces only (the cold sky would set the scale and
-        // flatten everything on the ground), followed over a second
-        RenderTexture agcCoarse = Ensure(ref _agcCoarse, 32, 18, RenderTextureFormat.ARGBFloat, "Justachae F-PANO AGC 32");
-        RenderTexture agcMean = Ensure(ref _agcMean, 1, 1, RenderTextureFormat.RGFloat, "Justachae F-PANO AGC");
-        bool agcFresh = _agcA == null;
-        Ensure(ref _agcA, 1, 1, RenderTextureFormat.RGFloat, "Justachae F-PANO AGC A");
-        Ensure(ref _agcB, 1, 1, RenderTextureFormat.RGFloat, "Justachae F-PANO AGC B");
-        (_agcA, _agcB) = (_agcB, _agcA);
-        cb.SetGlobalVector(ReduceId, new Vector4(4f, 1f / 32f, 1f / 18f, 3f));
-        Step(cb, t.HistoryB, agcCoarse, m, 9);
-        cb.SetGlobalVector(ReduceId, new Vector4(8f, 1f, 1f, 2f));
-        Step(cb, agcCoarse, agcMean, m, 9);
-        cb.SetGlobalTexture(HistoryId, _agcA);
-        cb.SetGlobalVector(LagId, new Vector4(agcFresh ? 1f : 1f - Mathf.Exp(-Mathf.Max(t.DeltaTime, 0f) / 1f), 0f, 0f, 0f));
-        Step(cb, agcMean, _agcB, m, 10);
-        cb.SetGlobalTexture(AgcId, _agcB);
-        // the lens's blur (radius in detector pixels, at least half of one) is the filter's centre; the surround is the
-        // same at twice the radius
-        float centre = Mathf.Max(t.Smoothing, 0.5f) * t.Oversample;
-        Blur(cb, m, t.HistoryB!, t.Blurred!, centre * 0.5f, fineWidth, fineHeight, t.Across!);
-        Blur(cb, m, t.Blurred!, t.Surround!, centre * 1.7320508f * 0.5f, fineWidth, fineHeight, t.Across!);
-        cb.SetGlobalTexture(SurroundId, t.Surround);
-        // the heat's local mean and mean square (about twelve processing pixels) for local contrast
-        Step(cb, t.HistoryB, t.LocalSquare, m, 20);
-        Blur(cb, m, t.LocalSquare!, t.LocalMoments!, 6f * wide, fineWidth, fineHeight, t.Across!);
-        cb.SetGlobalTexture(LocalId, t.LocalMoments);
-        // heat edges and geometric edges as one set of lines
-        cb.SetGlobalTexture(GeometryId, t.HistoryB);
-        cb.SetGlobalVector(GainLimitId, new Vector4(Mathf.Max(t.MinSpread, 0.05f) / 100f, 0f, 0f, 0f));
-        cb.SetGlobalVector(FoliageStepId, new Vector4(t.FoliageStepLo, t.FoliageStepHi, 0f, 0f));
-        cb.SetGlobalVector(MixId, new Vector4(t.HeatEdges, t.GeometryEdges, t.LocalContrast, t.ShapeNeedsHeat));
-        Step(cb, t.Blurred, t.Edges, m, 11);
-        // like the game's TAA: last frame's edge strength, brought to where things are now by the game's motion vectors
-        // and held within this frame's neighbourhood, blended in before the threshold
-        RenderTexture followed = t.Edges!;
-        if (t.MotionReady && t.Temporal > 0f && t.Motion != null && t.EdgeHistA != null && t.EdgeHistB != null)
+        // the lines, for the modes that draw them. The fused pictures show the heat alone (the shader's pass 21 reads the
+        // heat, its base and the equalization, nothing of what follows): for them all this was worked out for nothing
+        if (t.Lines)
         {
-            RenderTexture previous = _edgeFlip ? t.EdgeHistA : t.EdgeHistB;
-            RenderTexture next = _edgeFlip ? t.EdgeHistB : t.EdgeHistA;
-            _edgeFlip = !_edgeFlip;
-            cb.SetGlobalTexture(MotionId, t.Motion);
-            cb.SetGlobalTexture(EdgeHistoryId, previous);
-            cb.SetGlobalVector(TemporalId, new Vector4(_edgeHistoryValid ? t.Temporal : 0f, 0f, 0f, 0f));
-            Step(cb, t.Edges, next, m, 27);
-            _edgeHistoryValid = true;
-            followed = next;
+            // the gain control: the picture's mean and spread over the surfaces only (the cold sky would set the scale and
+            // flatten everything on the ground), followed over a second
+            RenderTexture agcCoarse = Ensure(ref _agcCoarse, 32, 18, RenderTextureFormat.ARGBFloat, "Justachae F-PANO AGC 32");
+            RenderTexture agcMean = Ensure(ref _agcMean, 1, 1, RenderTextureFormat.RGFloat, "Justachae F-PANO AGC");
+            bool agcFresh = _agcA == null;
+            Ensure(ref _agcA, 1, 1, RenderTextureFormat.RGFloat, "Justachae F-PANO AGC A");
+            Ensure(ref _agcB, 1, 1, RenderTextureFormat.RGFloat, "Justachae F-PANO AGC B");
+            (_agcA, _agcB) = (_agcB, _agcA);
+            cb.SetGlobalVector(ReduceId, new Vector4(4f, 1f / 32f, 1f / 18f, 3f));
+            Step(cb, t.HistoryB, agcCoarse, m, 9);
+            cb.SetGlobalVector(ReduceId, new Vector4(8f, 1f, 1f, 2f));
+            Step(cb, agcCoarse, agcMean, m, 9);
+            cb.SetGlobalTexture(HistoryId, _agcA);
+            cb.SetGlobalVector(LagId, new Vector4(agcFresh ? 1f : 1f - Mathf.Exp(-Mathf.Max(t.DeltaTime, 0f) / 1f), 0f, 0f, 0f));
+            Step(cb, agcMean, _agcB, m, 10);
+            cb.SetGlobalTexture(AgcId, _agcB);
+            // the lens's blur (radius in detector pixels, at least half of one) is the filter's centre; the surround is the
+            // same at twice the radius
+            float centre = Mathf.Max(t.Smoothing, 0.5f) * t.Oversample;
+            Blur(cb, m, t.HistoryB!, t.Blurred!, centre * 0.5f, fineWidth, fineHeight, t.Across!);
+            Blur(cb, m, t.Blurred!, t.Surround!, centre * 1.7320508f * 0.5f, fineWidth, fineHeight, t.Across!);
+            cb.SetGlobalTexture(SurroundId, t.Surround);
+            // the heat's local mean and mean square (about twelve processing pixels) for local contrast
+            Step(cb, t.HistoryB, t.LocalSquare, m, 20);
+            Blur(cb, m, t.LocalSquare!, t.LocalMoments!, 6f * wide, fineWidth, fineHeight, t.Across!);
+            cb.SetGlobalTexture(LocalId, t.LocalMoments);
+            // heat edges and geometric edges as one set of lines
+            cb.SetGlobalTexture(GeometryId, t.HistoryB);
+            cb.SetGlobalVector(GainLimitId, new Vector4(Mathf.Max(t.MinSpread, 0.05f) / 100f, 0f, 0f, 0f));
+            cb.SetGlobalVector(FoliageStepId, new Vector4(t.FoliageStepLo, t.FoliageStepHi, 0f, 0f));
+            cb.SetGlobalVector(MixId, new Vector4(t.HeatEdges, t.GeometryEdges, t.LocalContrast, t.ShapeNeedsHeat));
+            Step(cb, t.Blurred, t.Edges, m, 11);
+            // like the game's TAA: last frame's edge strength, brought to where things are now by the game's motion vectors
+            // and held within this frame's neighbourhood, blended in before the threshold
+            RenderTexture followed = t.Edges!;
+            if (t.MotionReady && t.Temporal > 0f && t.Motion != null && t.EdgeHistA != null && t.EdgeHistB != null)
+            {
+                RenderTexture previous = _edgeFlip ? t.EdgeHistA : t.EdgeHistB;
+                RenderTexture next = _edgeFlip ? t.EdgeHistB : t.EdgeHistA;
+                _edgeFlip = !_edgeFlip;
+                cb.SetGlobalTexture(MotionId, t.Motion);
+                cb.SetGlobalTexture(EdgeHistoryId, previous);
+                cb.SetGlobalVector(TemporalId, new Vector4(_edgeHistoryValid ? t.Temporal : 0f, 0f, 0f, 0f));
+                Step(cb, t.Edges, next, m, 27);
+                _edgeHistoryValid = true;
+                followed = next;
+            }
+            else
+                _edgeHistoryValid = false;
+            // each edge's centre line (one pixel wide, along the response's ridge), through the threshold
+            Step(cb, followed, t.Ridge, m, 26);
+            // how crowded the lines are around each point, and their glow
+            Step(cb, t.Ridge, t.Presence);
+            Blur(cb, m, t.Presence!, t.Density!, 3f * wide, fineWidth, fineHeight, t.Across!);
+            Blur(cb, m, t.Presence!, t.Glow!, 2.5f * wide, fineWidth, fineHeight, t.Across!);
+            cb.SetGlobalTexture(GlowId, t.Glow);
+            cb.SetGlobalTexture(DensityId, t.Density);
+            cb.SetGlobalVector(DeclutterId, new Vector4(t.Declutter, 0.07f, 0f, 0f));
         }
         else
             _edgeHistoryValid = false;
-        // each edge's centre line (one pixel wide, along the response's ridge), through the threshold
-        Step(cb, followed, t.Ridge, m, 26);
-        // how crowded the lines are around each point, and their glow
-        Step(cb, t.Ridge, t.Presence);
-        Blur(cb, m, t.Presence!, t.Density!, 3f * wide, fineWidth, fineHeight, t.Across!);
-        Blur(cb, m, t.Presence!, t.Glow!, 2.5f * wide, fineWidth, fineHeight, t.Across!);
-        cb.SetGlobalTexture(GlowId, t.Glow);
-        cb.SetGlobalTexture(DensityId, t.Density);
-        cb.SetGlobalVector(DeclutterId, new Vector4(t.Declutter, 0.07f, 0f, 0f));
         // this frame's depth kept for the next (the heat's history checked against it)
         if (t.Depth != null)
         {

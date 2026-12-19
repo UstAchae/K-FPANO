@@ -24,16 +24,16 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.104";
+    public const string Version = "0.2.105";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
     internal static ManualLogSource? Log;
     internal static ConfigEntry<bool>? On, WhitePhosphor;
     internal static ConfigEntry<float>? GrassAmount, ThermalField, Latency, MinSpread, BodyHeat, ShapeNeedsHeat, Washout, LineWidth, Brightness, Amount, TubeBrightness, Softness, Glow, Smoothing, AirTemperature, I2Noise, HeatEdges, GeometryEdges, Declutter, LocalContrast;
-    // the thermal picture's pixels to a degree (the user's, 2026-12-19: "提高到 1.5 倍", from 16; no setting any more: the
-    // one in the config files stays at 16 and is not read)
-    internal const float PixelsPerDegree = 24f;
+    // the thermal picture's pixels to a degree (no setting any more). 24 was made at the user's word ("提高到 1.5 倍",
+    // 2026-12-19) and works (EnvgChain's Grain keeps the look), but waits: the frame rate comes first
+    internal const float PixelsPerDegree = 16f;
     internal static ConfigEntry<int>? RenderScale;
     internal static ConfigEntry<string>? Show;
     internal const string ShowOutline = "轮廓", ShowFusion = "白热融合", ShowBlackHot = "黑热融合", ShowI2 = "纯夜视";
@@ -414,8 +414,11 @@ internal static class EnvgFusion
         RenderTexture ridge = Ensure(ref _ringRidge[_ringHead], Ridge.width, Ridge.height, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO lines, delayed");
         RenderTexture glow = Ensure(ref _ringGlow[_ringHead], Glow.width, Glow.height, 0, RenderTextureFormat.RHalf, "Justachae F-PANO glow, delayed");
         RenderTexture heat = Ensure(ref _ringHeat[_ringHead], HistoryB.width, HistoryB.height, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO heat, delayed");
-        Graphics.Blit(Ridge, ridge);
-        Graphics.Blit(Glow, glow);
+        if (LinesShown)
+        {
+            Graphics.Blit(Ridge, ridge);
+            Graphics.Blit(Glow, glow);
+        }
         Graphics.Blit(HistoryB, heat);
         _ringFilled = Mathf.Min(_ringFilled + 1, RingSize);
         int back = Mathf.Clamp(Mathf.RoundToInt(latency / Mathf.Max(Time.smoothDeltaTime, 0.001f)), 0, _ringFilled - 1);
@@ -534,6 +537,8 @@ internal static class EnvgFusion
     // edge's response rises and falls along it with where it crosses the pixels (5 to 12 percent), and near the
     // threshold that broke the line into beads; at twice the resolution the ripple is 0 to 4 percent.
     private static readonly EnvgChainInput _chain = new EnvgChainInput();
+    // the mode draws the edges as lines (the others show the heat only)
+    private static bool LinesShown => (EnvgFusionPlugin.Show?.Value ?? EnvgFusionPlugin.ShowOutline) == EnvgFusionPlugin.ShowOutline;
 
     // the processing chain's input from the mod: this frame's textures, the camera and the settings
     private static EnvgChainInput ChainInput(int width, int height)
@@ -547,6 +552,7 @@ internal static class EnvgFusion
         t.MotionReady = _motionReady; t.Frame = Time.frameCount;
         t.Width = width; t.Height = height; t.Oversample = Oversample;
         t.Grain = EnvgFusionPlugin.PixelsPerDegree / 16f;
+        t.Lines = LinesShown;
         t.CamToWorld = _camToWorld; t.Tan = _tan; t.DeltaTime = Time.unscaledDeltaTime;
         t.Amount = EnvgFusionPlugin.Amount?.Value ?? 1f;
         t.Softness = EnvgFusionPlugin.Softness?.Value ?? 0.4f;
@@ -1645,7 +1651,11 @@ internal static class EnvgFusion
             var work = new RenderTextureDescriptor(normals.width, normals.height, RenderTextureFormat.ARGBHalf, 0) { useMipMap = true, autoGenerateMips = false };
             cb.GetTemporaryRT(DecalWorkId, work, FilterMode.Trilinear);
             CopyPainted(cb, BuiltinRenderTextureType.GBuffer0, albedo, new Vector4(1f, 0f, 0f, 0f));
-            CopyPainted(cb, BuiltinRenderTextureType.GBuffer2, normals, new Vector4(0f, 1f, 0f, 0f));
+            // (the normals only say where there is a surface, unless the shapes' outlines are on: paint doesn't change that)
+            if ((EnvgFusionPlugin.GeometryEdges?.Value ?? 0f) > 0f)
+                CopyPainted(cb, BuiltinRenderTextureType.GBuffer2, normals, new Vector4(0f, 1f, 0f, 0f));
+            else
+                cb.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
             cb.ReleaseTemporaryRT(DecalWorkId);
         }
         else
