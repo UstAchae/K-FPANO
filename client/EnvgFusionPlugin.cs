@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.112";
+    public const string Version = "0.2.113";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -125,6 +125,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         SightLayer.Note = text => Log?.LogInfo("F-PANO: " + text);
         ThermalScene.Hook();
         var harmony = new Harmony(Guid);
+        EnvgUpscaler.Watch(harmony);
         MethodInfo? final = AccessTools.Method(typeof(SSAAImpl), "OnRenderImage");
         if (final != null)
             harmony.Patch(final, postfix: new HarmonyMethod(typeof(EnvgFusion), nameof(EnvgFusion.AfterFinalImage)));

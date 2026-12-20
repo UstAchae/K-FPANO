@@ -1,4 +1,5 @@
 #nullable enable
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -19,6 +20,45 @@ internal static class EnvgUpscaler
     private static readonly int RangeId = UnityEngine.Shader.PropertyToID("_EnvgUpRange");
 
     private static readonly int RawId = UnityEngine.Shader.PropertyToID("_EnvgUpRaw");
+
+    // The library has one set of sizes for making an upscaler (SetCreateDLSSFeatureParameters), read only when the render
+    // thread comes to that upscaler's first use, a frame or two after it was asked for. Ours asked for in between, the
+    // game's own was made at our sizes: from then on every use of it failed (0xBAD00005, its output all zero) and the
+    // whole picture was black until something made it anew (the hideout, 2026-12-20). So ours is not made while another's
+    // may still be waiting, and where another came in after ours, ours is the one made again.
+    private const int Apart = 10;               // frames
+    private static int _othersMade = -1000, _oursMade = -1000, _inW, _inH, _outW, _outH;
+    private static bool _remake;
+    private static readonly AccessTools.FieldRef<DLSSWrapper, int> Handle = AccessTools.FieldRefAccess<DLSSWrapper, int>("_dlssHandle");
+    private static readonly AccessTools.FieldRef<DLSSWrapper, System.Collections.Generic.List<int>> ToRelease =
+        AccessTools.FieldRefAccess<DLSSWrapper, System.Collections.Generic.List<int>>("_dlssHandlesToRelease");
+
+    internal static void Watch(Harmony harmony)
+    {
+        System.Reflection.MethodInfo? sized = AccessTools.Method(typeof(DLSSWrapper), "InitializeResourcesIfNeeded");
+        if (sized == null)
+        {
+            Fail("its sizing step was not found");
+            return;
+        }
+        harmony.Patch(sized, postfix: new HarmonyMethod(AccessTools.Method(typeof(EnvgUpscaler), nameof(Sized))));
+    }
+
+    // (any upscaler, the game's, a scope's or ours; with no handle after this step it is made next)
+    private static void Sized(DLSSWrapper __instance, int ____dlssHandle)
+    {
+        if (____dlssHandle != -1)
+            return;
+        int now = Time.frameCount;
+        if (ReferenceEquals(__instance, _dlss))
+        {
+            _oursMade = now;
+            return;
+        }
+        _othersMade = now;
+        if (_dlss != null && now - _oursMade < Apart)
+            _remake = true;
+    }
 
     internal static bool Ready
     {
@@ -60,6 +100,22 @@ internal static class EnvgUpscaler
     {
         if (_dlss == null || _material == null)
             return;
+        if (_remake || Handle(_dlss) == -1 || heat.width != _inW || heat.height != _inH || result.width != _outW || result.height != _outH)
+        {
+            if (Time.frameCount - _othersMade < Apart)
+            {
+                cb.Blit(heat, result);          // (the few frames until it may be made)
+                return;
+            }
+            if (_remake && Handle(_dlss) != -1)
+            {
+                ToRelease(_dlss).Add(Handle(_dlss));
+                Handle(_dlss) = -1;
+                EnvgChain.Note?.Invoke("thermal picture's DLSS made again: another was made in the same moment");
+            }
+            _remake = false;
+            _inW = heat.width; _inH = heat.height; _outW = result.width; _outH = result.height;
+        }
         // (the modes by how much they enlarge, as the library gave them for these sizes: 3 three times, 0 twice, 1 1.72, 2 1.5)
         _dlss.Quality = Ratio >= 2.6f ? 3 : Ratio >= 1.85f ? 0 : Ratio >= 1.6f ? 1 : 2;
         cb.SetGlobalTexture(RawId, heat);
@@ -78,6 +134,8 @@ internal static class EnvgUpscaler
     {
         _dlss?.OnDestroy();
         _dlss = null;
+        _inW = 0;
+        _remake = false;
         if (_material != null)
             Object.Destroy(_material);
         _material = null;
