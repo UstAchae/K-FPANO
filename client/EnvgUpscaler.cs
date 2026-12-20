@@ -8,7 +8,8 @@ using UnityEngine.Rendering;
 // 也能这么清晰帧率又高".) Offline, the game's own library on a moving test picture at the game's sizes, against a picture
 // drawn 64 times as fine: of the finest detail 94 percent kept standing still, 55 to 57 moving, where the history of the
 // chain (its passes 22 and 24) kept 17 and 10 to 15; shimmer moving about 0.6 of it; 0.17 ms for 0.12. Used only while
-// the game itself runs DLSS (its frame then carries the sub-pixel offsets this lives on); else the chain's own history.
+// the game itself runs DLSS (its frame then carries the sub-pixel offsets this lives on); while it runs FSR 2 or 3, its
+// programs for those (EnvgFsr); else the chain's own history.
 internal static class EnvgUpscaler
 {
     private static DLSSWrapper? _dlss;
@@ -60,6 +61,58 @@ internal static class EnvgUpscaler
             _remake = true;
     }
 
+    private static bool _fsr;
+    private static SSAAPropagator? _programs;
+    private static SSAAImpl? _programsOf;
+
+    // what the game makes its own picture finer with, ours too
+    internal static bool Fits(SSAAImpl game)
+    {
+        _fsr = false;
+        if (game.UsesDLSSUpscaler())
+        {
+            EnvgFsr.Release();
+            return Ready;
+        }
+        bool three = game.UsesFSR3Upscaler();
+        if ((!three && !game.UsesFSR2Upscaler()) || Shader == null)
+        {
+            EnvgFsr.Release();
+            return false;
+        }
+        if (!ReferenceEquals(_programsOf, game))
+        {
+            _programsOf = game;
+            _programs = game.GetComponent<SSAAPropagator>();
+            if (_programs != null)
+            {
+                EnvgFsr.Give(false, _programs.ComputeLuminancePyramidShader, _programs.ReconstructPreviousDepthShader, _programs.DepthClipShader, _programs.LockShader, _programs.AccumulateShader);
+                EnvgFsr.Give(true, _programs.FSR3ComputeLuminancePyramidShader, _programs.FSR3ReconstructPreviousDepthShader, _programs.FSR3DepthClipShader, _programs.FSR3LockShader, _programs.FSR3AccumulateShader);
+            }
+        }
+        if (_programs == null || !EnvgFsr.Choose(three))
+        {
+            if (!_notedFsr)
+            {
+                _notedFsr = true;
+                EnvgChain.Note?.Invoke("thermal picture without FSR (the game's programs were not found): its own history instead");
+            }
+            return false;
+        }
+        EnvgFsr.Samples = UnityEngine.Rendering.PostProcessing.TemporalAntialiasing.k_SampleCount;
+        _fsr = true;
+        return true;
+    }
+
+    private static bool _notedFsr;
+
+    private static Material? MaterialOf()
+    {
+        if (_material == null && Shader != null)
+            _material = new Material(Shader) { name = "Justachae FPANO upscale", hideFlags = HideFlags.DontSave };
+        return _material;
+    }
+
     internal static bool Ready
     {
         get
@@ -75,8 +128,7 @@ internal static class EnvgUpscaler
                     _failed = true;
                     return false;
                 }
-                _material = new Material(Shader) { name = "Justachae FPANO upscale", hideFlags = HideFlags.DontSave };
-                _dlss = new DLSSWrapper(_material, null) { Sharpness = 0f };
+                _dlss = new DLSSWrapper(MaterialOf(), null) { Sharpness = 0f };
                 if (!_dlss.IsDLSSLibraryLoaded() && _dlss.InitializeDLSS() != DLSSWrapper.InitErrors.INIT_SUCCESS)
                     Fail("the library did not start");
             }
@@ -98,6 +150,22 @@ internal static class EnvgUpscaler
     // heat (r the heat, a its base) at the frame's pixels into result at the screen's
     internal static void Draw(CommandBuffer cb, RenderTexture heat, RenderTexture result, Vector4 range, bool anew)
     {
+        if (_fsr)
+        {
+            Material? material = MaterialOf();
+            if (material == null)
+                return;
+            cb.SetGlobalTexture(RawId, heat);
+            cb.SetGlobalVector(RangeId, new Vector4(range.x, range.y, anew ? 1f : 0f, 1f));
+            EnvgFsr.Draw(cb, material, heat, result, Jitter, anew);
+            if (!_notedFsr)
+            {
+                _notedFsr = true;
+                EnvgChain.Note?.Invoke("thermal picture by the game's " + EnvgFsr.Name + " programs: " + heat.width + "x" + heat.height + " of the frame's own pixels to " + result.width + "x" + result.height
+                    + " (offset " + Jitter.x.ToString("F3") + "," + Jitter.y.ToString("F3") + " of a pixel, " + EnvgFsr.Samples + " of them)");
+            }
+            return;
+        }
         if (_dlss == null || _material == null)
             return;
         if (_remake || Handle(_dlss) == -1 || heat.width != _inW || heat.height != _inH || result.width != _outW || result.height != _outH)
@@ -132,6 +200,9 @@ internal static class EnvgUpscaler
 
     internal static void Release()
     {
+        EnvgFsr.Release();
+        _fsr = false;
+        _programsOf = null;
         _dlss?.OnDestroy();
         _dlss = null;
         _inW = 0;

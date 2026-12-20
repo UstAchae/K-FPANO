@@ -7,7 +7,7 @@ Shader "Hidden/Justachae/EnvgUpscale"
     CGINCLUDE
     #include "UnityCG.cginc"
     sampler2D _MainTex;
-    float4 _EnvgUpRange;   // x: the display's lowest temperature (C/100), y: 1 / its span, z: 1 to start anew
+    float4 _EnvgUpRange;   // x: the display's lowest temperature (C/100), y: 1 / its span, z: 1 to start anew, w: 1 for FSR
     struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
     // the wrapper's quad, its uv 0 on the texture's first row whichever way the graphics API has its rows
     v2f vert(float4 v : POSITION, float2 uv : TEXCOORD0)
@@ -77,7 +77,7 @@ Shader "Hidden/Justachae/EnvgUpscale"
                 d = d > 0.0 ? d : 1000.0;
                 // (started anew: every point from far outside last time's picture, so none of it is kept)
                 float2 m = _EnvgUpRange.z > 0.5 ? float2(4, 4) : i.uv - previous(i.uv, d);
-                o.motion = float4(m.x, -m.y, 0, 0);   // (the wrapper's scale takes y as going down the rows)
+                o.motion = float4(m.x, _EnvgUpRange.w > 0.5 ? m.y : -m.y, 0, 0);   // (DLSS's wrapper turns y over; FSR, w = 1, takes it as it is)
                 o.depth = 0.3 / max(d, 0.3);
                 return o;
             }
