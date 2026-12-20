@@ -105,5 +105,25 @@ Shader "Hidden/Justachae/EnvgUpscale"
             }
             ENDCG
         }
+        // 2: for FSR, what it looks for thin lines in. It holds a line thinner than a pixel only where it is a third
+        // brighter or darker than beside it; in a thermal picture the rings of a target or a wire on a wall are a few
+        // hundredths apart, and came out as dashes. So here a point's step from its surroundings is a ratio: 0 to 1 of
+        // the picture as 60 stops. (Offline: from 120 on, lines leave a double behind as the view moves.)
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            float4 _MainTex_TexelSize;
+            float4 frag(v2f i) : SV_Target
+            {
+                float here = toPicture(tex2D(_MainTex, i.uv).rrr).r, round = 0.0;
+                [unroll] for (int y = -1; y <= 1; y++)
+                    [unroll] for (int x = -1; x <= 1; x++)
+                        round += toPicture(tex2D(_MainTex, i.uv + float2(x, y) * 2.0 * _MainTex_TexelSize.xy).rrr).r / 9.0;
+                return float4(exp2(clamp(60.0 * (here - round), -9.0, 12.0)).xxx, 1);
+            }
+            ENDCG
+        }
     }
 }

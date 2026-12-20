@@ -36,7 +36,7 @@ internal static class EnvgFsr
     internal static int Samples = 16;           // how many offsets the game goes through
     internal static Vector2 Tan = Vector2.one;  // the rectangle's half field, as slopes
 
-    private static RenderTexture? _colour, _motion, _depth, _none, _exposure, _counter, _mips, _prepared, _dilatedDepth, _lockLuma, _newLocks, _reactive, _nearest;
+    private static RenderTexture? _colour, _lines, _motion, _depth, _none, _exposure, _counter, _mips, _prepared, _dilatedDepth, _lockLuma, _newLocks, _reactive, _nearest;
     private static readonly RenderTexture?[] Moved = new RenderTexture?[2], Held = new RenderTexture?[2], Locks = new RenderTexture?[2], Luma = new RenderTexture?[2];
     private static readonly RenderTargetIdentifier[] Inputs = new RenderTargetIdentifier[3];
     private static Mesh? _quad;
@@ -109,6 +109,7 @@ internal static class EnvgFsr
         _w = w; _h = h; _outW = outW; _outH = outH;
         _frame = 0;
         Make(ref _colour, w, h, GraphicsFormat.R16G16B16A16_SFloat, "picture", false);
+        Make(ref _lines, w, h, GraphicsFormat.R16G16B16A16_SFloat, "lines", false);
         Make(ref _motion, w, h, GraphicsFormat.R16G16_SFloat, "motion", false);
         Make(ref _depth, w, h, GraphicsFormat.R32_SFloat, "depth", false);
         Make(ref _none, 1, 1, GraphicsFormat.R8_UNorm, "no mask", false);
@@ -205,6 +206,8 @@ internal static class EnvgFsr
         _from.SetTexture(MainTexId, heat);
         cb.SetRenderTarget(Inputs, _colour);
         cb.DrawMesh(_quad, Matrix4x4.identity, material, 0, 0, _from);
+        cb.SetRenderTarget(_lines);
+        cb.DrawMesh(_quad, Matrix4x4.identity, material, 0, 2, _from);
 
         RenderTexture moved = Moved[_turn]!, movedWas = Moved[1 - _turn]!;
         int gx = Over(_w, 8), gy = Over(_h, 8);
@@ -226,7 +229,7 @@ internal static class EnvgFsr
         s = of[(int)Step.Depth];
         cb.SetComputeTextureParam(s, 0, MotionId, _motion);
         cb.SetComputeTextureParam(s, 0, DepthId, _depth);
-        cb.SetComputeTextureParam(s, 0, ColourId, _colour);
+        cb.SetComputeTextureParam(s, 0, ColourId, _lines);
         cb.SetComputeTextureParam(s, 0, ExposureId, _exposure);
         cb.SetComputeTextureParam(s, 0, NearestOutId, _nearest);
         cb.SetComputeTextureParam(s, 0, MovedOutId, moved);
@@ -294,7 +297,7 @@ internal static class EnvgFsr
         _use = null;
         if (_w == 0)
             return;
-        Free(ref _colour); Free(ref _motion); Free(ref _depth); Free(ref _none); Free(ref _exposure); Free(ref _counter); Free(ref _mips); Free(ref _prepared);
+        Free(ref _colour); Free(ref _lines); Free(ref _motion); Free(ref _depth); Free(ref _none); Free(ref _exposure); Free(ref _counter); Free(ref _mips); Free(ref _prepared);
         Free(ref _dilatedDepth); Free(ref _lockLuma); Free(ref _newLocks); Free(ref _reactive); Free(ref _nearest);
         for (int i = 0; i < 2; i++)
         {
