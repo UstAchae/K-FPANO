@@ -2,6 +2,7 @@
 // CopySurfaces): the glass, which long-wave infrared does not pass, as a layer of its own; and the sights drawn late.
 Shader "Justachae/FPANO/GlassSurface"
 {
+    Properties { _MainTex ("", 2D) = "black" {} }   // (what a Blit hands over)
     SubShader
     {
         // the glass in front of the frame's opaque surfaces, the nearest of it: its normal and that it is there; its
@@ -107,6 +108,99 @@ Shader "Justachae/FPANO/GlassSurface"
             Texture2D_float _ThermalEarlyZ;
             float4 vert(float4 vertex : POSITION) : SV_POSITION { return UnityObjectToClipPos(vertex.xyz); }
             float4 frag(float4 pos : SV_POSITION) : SV_Target { return _ThermalEarlyZ.Load(int3(pos.xy, 0)).r; }
+            ENDCG
+        }
+        // aimed through a magnified scope in the outline (SightLayer): where the sights' housings, drawn after the thermal
+        // copies, are seen: 1
+        Pass
+        {
+            Name "SCOPE BODY"
+            ZWrite Off
+            ZTest LEqual
+            Offset -1, -1
+            Cull Back
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            float4 vert(float4 vertex : POSITION) : SV_POSITION { return UnityObjectToClipPos(vertex.xyz); }
+            float4 frag() : SV_Target { return 1; }
+            ENDCG
+        }
+        // and 0 again where the lens is seen
+        Pass
+        {
+            Name "SCOPE LENS"
+            ZWrite Off
+            ZTest Always
+            Cull Off
+            CGPROGRAM
+            #pragma target 4.0
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            Texture2D_float _ThermalFrameZ;
+            struct v2f { float4 pos : SV_POSITION; float eye : TEXCOORD0; };
+            v2f vert(float4 vertex : POSITION)
+            {
+                v2f o;
+                o.pos = UnityObjectToClipPos(vertex.xyz);
+                o.eye = -UnityObjectToViewPos(vertex.xyz).z;
+                return o;
+            }
+            float4 frag(v2f i) : SV_Target
+            {
+                clip(LinearEyeDepth(_ThermalFrameZ.Load(int3(i.pos.xy, 0)).r) - i.eye + 0.001 + 0.0005 * i.eye);
+                return 0;
+            }
+            ENDCG
+        }
+        // the depth in the lens: what it was before the sights
+        Pass
+        {
+            Name "SCOPE DEPTH"
+            ZWrite Off
+            ZTest Always
+            Cull Off
+            CGPROGRAM
+            #pragma target 4.0
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            Texture2D_float _CameraDepthTexture, _ThermalEarlyZ;
+            struct v2f { float4 pos : SV_POSITION; float eye : TEXCOORD0; };
+            v2f vert(float4 vertex : POSITION)
+            {
+                v2f o;
+                o.pos = UnityObjectToClipPos(vertex.xyz);
+                o.eye = -UnityObjectToViewPos(vertex.xyz).z;
+                return o;
+            }
+            float4 frag(v2f i) : SV_Target
+            {
+                clip(LinearEyeDepth(_CameraDepthTexture.Load(int3(i.pos.xy, 0)).r) - i.eye + 0.001 + 0.0005 * i.eye);
+                return _ThermalEarlyZ.Load(int3(i.pos.xy, 0)).r;
+            }
+            ENDCG
+        }
+        // the frame's surfaces where the housings are seen, to lay over the copies (a: how much)
+        Pass
+        {
+            Name "SCOPE OVER"
+            ZWrite Off
+            ZTest Always
+            Cull Off
+            CGPROGRAM
+            #pragma target 4.0
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            Texture2D _MainTex, _ThermalScope;
+            float4 frag(float4 pos : SV_POSITION) : SV_Target
+            {
+                float s = _ThermalScope.Load(int3(pos.xy, 0)).r;
+                return float4(_MainTex.Load(int3(pos.xy, 0)).rgb * s, s);
+            }
             ENDCG
         }
     }

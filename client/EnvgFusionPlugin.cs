@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.111";
+    public const string Version = "0.2.112";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1255,6 +1255,7 @@ internal static class EnvgFusion
         Free(ref Foliage);
         Free(ref HeatBase);
         Free(ref GrassMask);
+        Free(ref _earlyZ);
         if (_grassMaskCb != null && _grassMaskCamera != null)
             _grassMaskCamera.RemoveCommandBuffer(CameraEvent.AfterGBuffer, _grassMaskCb);
         _grassMaskCb?.Release();
@@ -1748,9 +1749,11 @@ internal static class EnvgFusion
     private static Camera? _surfaceCopyCamera;
     private static Material? _sceneMaterial;
     private static bool _sceneTried;
-    private static int _glassPass = -1, _markPass = -1, _earlyPass = -1, _framePass = -1, _gonePass = -1;
+    private static int _glassPass = -1, _markPass = -1, _earlyPass = -1, _framePass = -1, _gonePass = -1, _scopeBodyPass = -1, _scopeLensPass = -1, _scopeDepthPass = -1, _scopeOverPass = -1;
+    private static Renderer? _throughLens;   // the lens of the magnified scope aimed through, when the outline is seen in it, not magnified
+    private static RenderTexture? _earlyZ;
     private static int _sightsLate;   // parts of the sights on the gun drawn after the copies this frame (SightLayer)
-    private static readonly int EarlyZId = Shader.PropertyToID("_ThermalEarlyZ"), FrameZId = Shader.PropertyToID("_ThermalFrameZ"), SceneZId = Shader.PropertyToID("_ThermalSceneZ"), SightsGoneId = Shader.PropertyToID("_ThermalSightsGone");
+    private static readonly int EarlyZId = Shader.PropertyToID("_ThermalEarlyZ"), FrameZId = Shader.PropertyToID("_ThermalFrameZ"), SceneZId = Shader.PropertyToID("_ThermalSceneZ"), SightsGoneId = Shader.PropertyToID("_ThermalSightsGone"), ScopeId = Shader.PropertyToID("_ThermalScope"), ScopeLayerId = Shader.PropertyToID("_ThermalScopeLayer");
     private static int _loggedGlass, _sceneLogs;
     private static Camera? _motionCamera;
 
@@ -1768,6 +1771,10 @@ internal static class EnvgFusion
                 _earlyPass = _sceneMaterial.FindPass("EARLY DEPTH");
                 _framePass = _sceneMaterial.FindPass("FRAME DEPTH");
                 _gonePass = _sceneMaterial.FindPass("SIGHT GONE");
+                _scopeBodyPass = _sceneMaterial.FindPass("SCOPE BODY");
+                _scopeLensPass = _sceneMaterial.FindPass("SCOPE LENS");
+                _scopeDepthPass = _sceneMaterial.FindPass("SCOPE DEPTH");
+                _scopeOverPass = _sceneMaterial.FindPass("SCOPE OVER");
             }
             if (_glassPass < 0)
             {
@@ -1796,20 +1803,64 @@ internal static class EnvgFusion
         cb.Blit(BuiltinRenderTextureType.GBuffer2, normals, Material, 25);
         // the glass faces of the sights on the gun, now that the thermal picture has the surfaces, the people and the depth behind them
         _sightsLate = 0;
+        _throughLens = null;
         if (SceneMaterial() && _markPass >= 0)
         {
             EFT.Player? player = Comfort.Common.Singleton<EFT.GameWorld>.Instantiated ? Comfort.Common.Singleton<EFT.GameWorld>.Instance.MainPlayer : null;
-            _sightsLate = SightLayer.Frame(player);
+            if (LinesShown && _scopeOverPass >= 0)
+                _throughLens = AimedLens();
+            _sightsLate = SightLayer.Frame(player, _throughLens != null);
         }
-        if (_sightsLate > 0)
+        if (_sightsLate > 0 || _throughLens != null)
         {
             DrawBodies(cb);
-            cb.GetTemporaryRT(EarlyZId, -1, -1, 0, FilterMode.Point, RenderTextureFormat.RFloat);
+            // (a texture of our own: a temporary one is gone again when this command buffer ends, and what read it in the
+            // next one, _mainCopy, got the far plane; seen offline, 2026-12-20)
+            Ensure(ref _earlyZ, main.pixelWidth, main.pixelHeight, 0, RenderTextureFormat.RFloat, "Justachae F-PANO depth before the sights");
             cb.SetGlobalTexture(FrameZId, BuiltinRenderTextureType.CameraTarget, RenderTextureSubElement.Depth);
-            cb.Blit(Texture2D.blackTexture, EarlyZId, _sceneMaterial, _earlyPass);
+            cb.Blit(Texture2D.blackTexture, _earlyZ, _sceneMaterial, _earlyPass);
             SightLayer.Draw(cb, _sceneMaterial!, _markPass);
+            if (_throughLens != null)
+                HousingsBack(cb, normals, albedo, _throughLens);
         }
         cb.SetGlobalVector(JitterId, Vector4.zero);
+    }
+
+    // the lens of the magnified scope the game aims through
+    private static Renderer? AimedLens()
+    {
+        Renderer? lens = null;
+        try { lens = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.CurrentOpticSight?.LensRenderer; } catch (System.Exception) { }
+        return lens != null && lens.enabled && lens.gameObject.activeInHierarchy ? lens : null;
+    }
+
+    // aimed through a magnified scope in the outline: the copies were taken without the sights on the gun; their housings
+    // laid back everywhere but in the lens, which keeps what is behind the scope, as large as beside it
+    private static void HousingsBack(CommandBuffer cb, RenderTexture normals, RenderTexture albedo, Renderer lens)
+    {
+        cb.GetTemporaryRT(ScopeId, -1, -1, 0, FilterMode.Point, RenderTextureFormat.RHalf);
+        cb.SetRenderTarget(ScopeId, BuiltinRenderTextureType.CameraTarget);
+        cb.ClearRenderTarget(false, true, Color.clear);
+        SightLayer.DrawHousings(cb, _sceneMaterial!, _scopeBodyPass);
+        cb.SetRenderTarget(ScopeId);
+        cb.SetGlobalTexture(FrameZId, BuiltinRenderTextureType.CameraTarget, RenderTextureSubElement.Depth);
+        cb.DrawRenderer(lens, _sceneMaterial, 0, _scopeLensPass);
+        cb.SetGlobalTexture(ScopeId, ScopeId);
+        cb.GetTemporaryRT(ScopeLayerId, -1, -1, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
+        cb.GetTemporaryRT(GlassSoftId, normals.width, normals.height, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
+        cb.SetGlobalVector(GlassKindId, new Vector4(1f, 0f, 0f, 0f));
+        cb.Blit(BuiltinRenderTextureType.GBuffer0, ScopeLayerId, _sceneMaterial, _scopeOverPass);
+        cb.Blit(ScopeLayerId, GlassSoftId, Material, 25);
+        cb.Blit(GlassSoftId, albedo, Material, 41);
+        cb.Blit(BuiltinRenderTextureType.GBuffer2, ScopeLayerId, _sceneMaterial, _scopeOverPass);
+        cb.Blit(ScopeLayerId, GlassSoftId, Material, 25);
+        cb.Blit(GlassSoftId, normals, Material, 41);
+        cb.SetGlobalVector(GlassKindId, new Vector4(3f, 0f, 0f, 0f));
+        if (BodyMask != null) cb.Blit(GlassSoftId, BodyMask, Material, 41);
+        if (GrassMask != null) cb.Blit(GlassSoftId, GrassMask, Material, 41);
+        cb.ReleaseTemporaryRT(GlassSoftId);
+        cb.ReleaseTemporaryRT(ScopeLayerId);
+        cb.ReleaseTemporaryRT(ScopeId);
     }
 
     // where the copies read the frame: through the thermal picture's crop, from this frame's sub-pixel offset, a sensor
@@ -1825,7 +1876,7 @@ internal static class EnvgFusion
 
     // the window glass, and the lens of the magnified scope the game aims through, laid over the copies as an even surface
     // of their own (colour, normal, depth): long-wave infrared does not pass glass. A red dot's or holographic sight's
-    // window is left out: with the eye's own frame it would blank the thermal picture right where one aims.
+    // window blocks in the full heat only; in the outline it is left out (the user's, 2026-12-19 and -20).
     private static void LayGlass(CommandBuffer cb, RenderTexture normals, RenderTexture depth, RenderTexture albedo)
     {
         if (!SceneMaterial())
@@ -1836,9 +1887,10 @@ internal static class EnvgFusion
         cb.SetRenderTarget(GlassTargets, GlassZId);
         cb.ClearRenderTarget(true, true, Color.clear);
         int drawn = ThermalScene.DrawGlass(cb, _sceneMaterial!, _glassPass);
-        Renderer? lens = null;
-        try { lens = EFT.CameraControl.CameraManager.Instance?.OpticCameraManager?.CurrentOpticSight?.LensRenderer; } catch (System.Exception) { }
-        if (lens != null && lens.enabled && lens.gameObject.activeInHierarchy)
+        if (!LinesShown)
+            drawn += SightLayer.DrawWindows(cb, _sceneMaterial!, _glassPass);
+        Renderer? lens = _throughLens != null ? null : AimedLens();
+        if (lens != null)
         {
             // (where the eye sees the lens, not through the sight's housing)
             cb.SetGlobalFloat(SightsGoneId, 0f);
@@ -1887,26 +1939,27 @@ internal static class EnvgFusion
         }
         _mainCopy.Clear();
         _mainCopy.SetGlobalFloat(SightsGoneId, 0f);
-        if (_sightsLate > 0)
+        if (_sightsLate > 0 || _throughLens != null)
         {
             // the frame's depth, where the sights stand what it was before them
             _mainCopy.GetTemporaryRT(SceneZId, -1, -1, 0, FilterMode.Point, RenderTextureFormat.RFloat);
             _mainCopy.Blit(Texture2D.blackTexture, SceneZId, _sceneMaterial, _framePass);
-            _mainCopy.SetGlobalTexture(EarlyZId, EarlyZId);
+            _mainCopy.SetGlobalTexture(EarlyZId, _earlyZ);
             SightLayer.DrawShape(_mainCopy, _sceneMaterial!, _gonePass);
+            if (_throughLens != null)
+                _mainCopy.DrawRenderer(_throughLens, _sceneMaterial, 0, _scopeDepthPass);
             _mainCopy.SetGlobalTexture(SceneZId, SceneZId);
             _mainCopy.SetGlobalFloat(SightsGoneId, 1f);
         }
         SourceIn(_mainCopy, normals, jitter);
         _mainCopy.Blit(normals, depth, Material, 12);
-        if (_sightsLate == 0)
+        if (_sightsLate == 0 && _throughLens == null)
             DrawBodies(_mainCopy);
         LayGlass(_mainCopy, normals, depth, albedo);
         _mainCopy.SetGlobalFloat(SightsGoneId, 0f);
-        if (_sightsLate > 0)
+        if (_sightsLate > 0 || _throughLens != null)
         {
             _mainCopy.ReleaseTemporaryRT(SceneZId);
-            _mainCopy.ReleaseTemporaryRT(EarlyZId);
         }
         _mainCopy.SetGlobalVector(JitterId, Vector4.zero);
 

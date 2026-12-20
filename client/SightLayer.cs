@@ -7,6 +7,11 @@ namespace EnvgFusion;
 
 // The thermal picture sees through the glass of the red dots and holographic sights on the gun in the hands, and only
 // through the glass: the housing hides what is behind it (the user's, 2026-12-19: "瞄具要改成只有玻璃里面能看到后面").
+// That is the outline's; in the full heat (white hot, black hot) the glass blocks, as a magnified scope's lens does (the
+// user's, 2026-12-20: "给我改成挡住"): DrawWindows.
+// Aiming through a magnified scope in the outline, its lens shows the outlines of what is behind it, not magnified (the
+// user's, 2026-12-20: "正常显示后面的轮廓，但是不放大轮廓"): then the sights are drawn late whole, and the plugin lays
+// their housing back over the copies everywhere but in the lens.
 // Most windows are drawn after the opaque scene and are not in its copies at all. Some are drawn with it (the EOTech's
 // back lens): those are drawn a step later, after the thermal picture has taken its copies.
 // Nothing is drawn twice and the game's own picture is the same: the same material pass into the same buffers, at the end
@@ -23,6 +28,7 @@ internal static class SightLayer
         public int[] Pass = null!;
         public bool[] Solid = null!;        // drawn with the opaque scene, by whichever pass: in the frame's depth
         public bool Late;
+        public bool Scope;                  // a housing drawn late for a magnified scope's lens
     }
 
     private static readonly List<Part> _parts = new List<Part>();
@@ -44,14 +50,20 @@ internal static class SightLayer
     private static readonly List<OpticSight> _optics = new List<OpticSight>();
     private static readonly HashSet<Renderer> _skip = new HashSet<Renderer>();
     private static readonly HashSet<string> _noted = new HashSet<string>();
+    // each sight's window: the mesh the game marks as its collimator's own (CollimatorSight), the one it draws black and
+    // solid under its own thermal goggles; in the game's files as wide as the sight's window
+    private static readonly List<Renderer> _windows = new List<Renderer>();
+    private static readonly List<int> _windowFaces = new List<int>();
     private static bool _again;
-    private static int _tries;
+    private static int _tries, _steady;
+    private static bool _whole;
 
     private static bool IsSlot(Transform t) => t.name.StartsWith("mod_", System.StringComparison.OrdinalIgnoreCase) && !t.name.StartsWith("mod_aim", System.StringComparison.OrdinalIgnoreCase);
     private static bool Named(string name) => name.IndexOf("linza", System.StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("lens", System.StringComparison.OrdinalIgnoreCase) >= 0;
 
     // at the start of the main camera's frame: how many of their parts are drawn late in it
-    internal static int Frame(EFT.Player? player)
+    // (whole: aimed through a magnified scope in the outline, the housings as well)
+    internal static int Frame(EFT.Player? player, bool whole)
     {
         _listed.Clear();
         var aims = player?.ProceduralWeaponAnimation?.ScopeAimTransforms;
@@ -62,6 +74,11 @@ internal static class SightLayer
         bool same = _listed.Count == _sights.Count;
         for (int i = 0; same && i < _listed.Count; i++)
             same = _listed[i] == _sights[i];
+        if (whole != _whole)
+        {
+            _whole = whole;
+            same = false;
+        }
         if (!same)
             _tries = 0;
         if (!same || (_again && _tries < 10))
@@ -71,9 +88,25 @@ internal static class SightLayer
             Drop();
             _sights.AddRange(_listed);
             foreach (ScopePrefabCache sight in _sights)
+            {
                 Collect(sight.transform);
+                for (int i = 0; i < sight.ModesCount; i++)
+                {
+                    CollimatorSight? red = sight.GetScopeModeInfo(i).CollimatorSight;
+                    Renderer? window = red == null ? null : red.CollimatorMeshRenderer != null ? red.CollimatorMeshRenderer : red.GetComponent<Renderer>();
+                    if (window == null || _windows.Contains(window))
+                        continue;
+                    _windows.Add(window);
+                    _windowFaces.Add(Mathf.Max(1, window.sharedMaterials.Length));
+                    if (_noted.Add("window " + sight.name + i))
+                        Note?.Invoke("the sight " + sight.name + ": its window " + window.name + " blocks the full thermal picture");
+                }
+            }
         }
         _again = !Begin(out int late);
+        _steady = _again ? 0 : _steady + 1;
+        if (_steady > 60)
+            _tries = 0;   // (changed once at every aim is not changed all the time)
         return late;
     }
 
@@ -86,9 +119,11 @@ internal static class SightLayer
             return;   // (not on a gun)
         root.GetComponentsInChildren(true, _optics);
         bool magnified = _optics.Count > 0;
-        _optics.Clear();
-        if (magnified)
+        if (magnified && !_whole)
+        {
+            _optics.Clear();
             return;
+        }
         _skip.Clear();
         root.GetComponentsInChildren(true, _lods);
         foreach (LODGroup g in _lods)
@@ -103,8 +138,13 @@ internal static class SightLayer
                     if (r != null)
                         _skip.Remove(r);
         }
+        // (the lens itself shows the scope's own picture: the game's)
+        foreach (OpticSight optic in _optics)
+            if (optic != null && optic.LensRenderer != null)
+                _skip.Add(optic.LensRenderer);
+        _optics.Clear();
         root.GetComponentsInChildren(true, _found);
-        int taken = 0;
+        int taken = 0, housings = 0;
         foreach (Renderer r in _found)
         {
             if (r is not MeshRenderer || _skip.Contains(r))
@@ -114,27 +154,33 @@ internal static class SightLayer
                 other = IsSlot(t);
             if (other)
                 continue;
-            if (Take(r)) taken++;
+            if (!magnified && Take(r, false)) taken++;
+            else if (_whole && Take(r, true)) housings++;
         }
         _found.Clear(); _lods.Clear(); _skip.Clear();
-        if (_noted.Add(root.name))
+        if (_whole)
+        {
+            if (_noted.Add("whole " + root.name))
+                Note?.Invoke("the sight " + root.name + ": aimed through a magnified scope in the outline, " + housings + " part(s) put after the thermal copies and laid back around the lens");
+        }
+        else if (_noted.Add(root.name))
             Note?.Invoke("the sight " + root.name + ": the thermal picture sees through its glass only; " + taken + " glass part(s) drawn with the opaque scene, put after its copies");
     }
 
-    internal static bool Take(Renderer r)
+    internal static bool Take(Renderer r, bool housing)
     {
         foreach (Part known in _parts)
             if (known.Renderer == r)
                 return false;
         Material?[] game = r.sharedMaterials;
-        var part = new Part { Renderer = r, Game = game, Own = new Material?[game.Length], Pass = new int[game.Length], Solid = new bool[game.Length] };
+        var part = new Part { Renderer = r, Game = game, Own = new Material?[game.Length], Pass = new int[game.Length], Solid = new bool[game.Length], Scope = housing };
         bool any = false;
         for (int i = 0; i < game.Length; i++)
         {
             Material? m = game[i];
-            if (m == null || m.renderQueue > 2500 || !(Named(r.name) || Named(m.name)))
+            if (m == null || m.renderQueue > 2500 || !(housing || Named(r.name) || Named(m.name)))
                 continue;
-            part.Solid[i] = true;   // (a glass face)
+            part.Solid[i] = true;   // (a glass face; of a housing, every face)
             int pass = -1;
             for (int p = 0; p < m.passCount && pass < 0; p++)
                 if (string.Equals(m.shader.FindPassTagValue(p, LightMode).name, "Deferred", System.StringComparison.OrdinalIgnoreCase))
@@ -174,6 +220,8 @@ internal static class SightLayer
             Drop(part);
         _parts.Clear();
         _sights.Clear();
+        _windows.Clear();
+        _windowFaces.Clear();
         _again = false;
     }
 
@@ -261,13 +309,42 @@ internal static class SightLayer
 
     private static readonly RenderTargetIdentifier[] GBuffer = { BuiltinRenderTextureType.GBuffer0, BuiltinRenderTextureType.GBuffer1, BuiltinRenderTextureType.GBuffer2, BuiltinRenderTextureType.CameraTarget };
 
+    // the sights' glass as one solid surface, with the window glass: the window's own mesh (the game lays it on the frame
+    // itself, its renderer is out of the cameras' scene: forceRenderingOff is no sign it is not shown), and the faces drawn
+    // late. How many were drawn
+    internal static int DrawWindows(CommandBuffer cb, Material material, int pass)
+    {
+        int drawn = 0;
+        for (int w = 0; w < _windows.Count; w++)
+        {
+            Renderer r = _windows[w];
+            if (r == null || !r.enabled || !r.gameObject.activeInHierarchy)
+                continue;
+            for (int i = 0; i < _windowFaces[w]; i++)
+                cb.DrawRenderer(r, material, i, pass);
+            drawn++;
+        }
+        DrawShape(cb, material, pass);
+        return drawn;
+    }
+
     // their shape alone
     internal static void DrawShape(CommandBuffer cb, Material material, int pass)
     {
         foreach (Part part in _parts)
-            if (part.Late)
+            if (part.Late && !part.Scope)
                 for (int i = 0; i < part.Solid.Length; i++)
                     if (part.Solid[i])
+                        cb.DrawRenderer(part.Renderer, material, i, pass);
+    }
+
+    // the housings drawn late, their shape
+    internal static void DrawHousings(CommandBuffer cb, Material material, int pass)
+    {
+        foreach (Part part in _parts)
+            if (part.Late && part.Scope)
+                for (int i = 0; i < part.Own.Length; i++)
+                    if (part.Own[i] != null)
                         cb.DrawRenderer(part.Renderer, material, i, pass);
     }
 }
