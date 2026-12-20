@@ -22,6 +22,11 @@ internal sealed class EnvgChainInput
     // how fine the pixels are: this many to a sixteenth of a degree. What is so many pixels wide to look right (the
     // glow, the averages round a point) was set at 16 pixels a degree, and keeps its angle by this
     public float Grain = 1f;
+    // The scene's textures at the frame's own pixels, made into a picture at the screen's density (HistoryB and what
+    // follows it) by the upscaler given, in place of the heat's own history. Null: all at one size, the history below.
+    public System.Action<CommandBuffer, RenderTexture, RenderTexture, Vector4, bool>? Upscale;
+    public RenderTexture? HeatRaw;   // the heat and its base, at the frame's own pixels
+    public float GrainOut = 1f;      // the upscaled picture's pixels to a sixteenth of a degree
     public Matrix4x4 CamToWorld = Matrix4x4.identity;
     public Vector2 Tan = Vector2.one;
     public float DeltaTime = 1f / 60f;
@@ -96,7 +101,11 @@ internal static class EnvgChain
         _edgeHistoryValid = false;
         _heatHistoryValid = false;
         _depthPrevValid = false;
+        _upscaleValid = false;
     }
+    private static bool _upscaleValid;   // the upscaler holds last frame's picture
+    private static readonly int SharpId = Shader.PropertyToID("_EnvgSharp");
+    private static Vector4 HeRange => new Vector4(_heLo, 1f / Mathf.Max(_heHi - _heLo, 1e-5f), 0f, 0f);
 
     // the heat picture's own history (pass 36), ping-ponged
     private static RenderTexture? _heatHistA, _heatHistB;
@@ -253,6 +262,9 @@ internal static class EnvgChain
         int fineWidth = t.Width * t.Oversample, fineHeight = t.Height * t.Oversample;
         float wide = t.Grain * t.Oversample;
         cb.SetGlobalVector(GrainId, new Vector4(wide, 0f, 0f, 0f));
+        bool upscale = t.Upscale != null && t.HeatRaw != null && t.HistoryB != null;
+        // (a spare texture of the scene's size for the blurs before the upscaling: the heat's, not yet or no longer needed)
+        RenderTexture sceneAcross = upscale ? t.Heat2x! : t.Across!;
         // our own long-wave picture from the deferred buffers: diffuse colour, normals, depth
         cb.SetGlobalTexture(NormalsId, t.Normals);
         cb.SetGlobalTexture(AlbedoId, t.Albedo);
@@ -298,7 +310,7 @@ internal static class EnvgChain
             if (t.Foliage != null)
             {
                 Step(cb, t.Picture, t.Foliage, m, 28);
-                Blur(cb, m, t.Foliage, t.Foliage, 4f * wide, fineWidth, fineHeight, t.Across!);
+                Blur(cb, m, t.Foliage, t.Foliage, 4f * wide, fineWidth, fineHeight, sceneAcross);
                 cb.SetGlobalTexture(FoliageId, t.Foliage);
                 // and over a wide area, at a quarter of the size (a road against the gaps between tufts)
                 int qw = Mathf.Max(fineWidth / 4, 8), qh = Mathf.Max(fineHeight / 4, 8);
@@ -312,13 +324,13 @@ internal static class EnvgChain
         }
         if (t.Lines)
         {
-            Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * wide, fineWidth, fineHeight, t.Across!, true);
+            Blur(cb, m, t.Albedo!, t.AlbedoSoft!, 5f * wide, fineWidth, fineHeight, sceneAcross, true);
             cb.SetGlobalTexture(AlbedoSoftId, t.AlbedoSoft);
         }
         Step(cb, t.Picture, t.Heat2x, m, 14);
         // seams between meshes that see no surface are filled from the surfaces around; the geometric edges into g
         Step(cb, t.Heat2x, t.Seams, m, 16);
-        Step(cb, t.Seams, t.HistoryB);
+        Step(cb, t.Seams, upscale ? t.HeatRaw : t.HistoryB);
         // followed in time (the jittered copy's edges settle, as the game's TAA settles its picture)
         // (a gap in the frames, the thermal picture off for a while, leaves the history stale: it starts anew. The gap
         // is in the frames this chain was RUN, not filled: it is filled every frame the device is on, but run only when
@@ -337,7 +349,29 @@ internal static class EnvgChain
             }
         }
         _lastFrame = t.Frame;
-        if (t.MotionReady && t.HeatTemporal > 0f && t.Motion != null && t.HistoryB != null)
+        if (upscale)
+        {
+            // the base layer first, at the frame's own pixels: the upscaler settles and sharpens it with the heat
+            if (t.HeatBase != null)
+            {
+                Blur(cb, m, t.HeatRaw!, t.HeatBase, 3f * wide, fineWidth, fineHeight, sceneAcross, true);
+                Step(cb, t.HeatBase, t.HeatRaw, m, 30);
+            }
+            t.Upscale!(cb, t.HeatRaw!, t.HistoryB!, HeRange, !_upscaleValid || !t.MotionReady);
+            _upscaleValid = true;
+            _heatHistoryValid = false;
+            // from here on all is at the upscaled picture's size
+            bool thenOk = _depthPrevValid && _depthPrev != null && t.Depth != null && _depthPrev.width == t.Depth.width && _depthPrev.height == t.Depth.height;
+            if (thenOk)
+                cb.SetGlobalTexture(DepthPrevId, _depthPrev);
+            cb.SetGlobalVector(HeatTemporalId, new Vector4(0f, thenOk ? 1f : 0f, 0f, 0f));
+            fineWidth = t.HistoryB!.width;
+            fineHeight = t.HistoryB.height;
+            wide = t.GrainOut;
+            cb.SetGlobalVector(GrainId, new Vector4(wide, 0f, 0f, 0f));
+            cb.SetGlobalVector(HistSizeId, new Vector4(1f / fineWidth, 1f / fineHeight, fineWidth, fineHeight));
+        }
+        else if (t.MotionReady && t.HeatTemporal > 0f && t.Motion != null && t.HistoryB != null)
         {
             // (made anew at another size, the history and its count hold nothing yet: the history starts anew)
             RenderTexture? wasA = _heatHistA, wasB = _heatHistB, wasCa = _countA, wasCb = _countB;
@@ -366,11 +400,17 @@ internal static class EnvgChain
         }
         else
             _heatHistoryValid = false;
+        if (!upscale)
+            _upscaleValid = false;
+        cb.SetGlobalFloat(SharpId, upscale ? 1f : 0f);
         // the base layer for the fused display: the heat averaged over one surface (about three pixels), into alpha
         if (t.HeatBase != null)
         {
-            Blur(cb, m, t.HistoryB, t.HeatBase, 3f * wide, fineWidth, fineHeight, t.Across!, true);
-            Step(cb, t.HeatBase, t.HistoryB, m, 30);
+            if (!upscale)
+            {
+                Blur(cb, m, t.HistoryB, t.HeatBase, 3f * wide, fineWidth, fineHeight, t.Across!, true);
+                Step(cb, t.HeatBase, t.HistoryB, m, 30);
+            }
             // and a small copy of the base for the histogram (read back to the CPU)
             HeSmall = Ensure(ref _heSmall, HeWidth, HeHeight, RenderTextureFormat.RFloat, "Justachae F-PANO histogram source");
             // averaged down in halving steps (a plain copy picked every few pixels, and as the view swayed the picked
@@ -403,7 +443,8 @@ internal static class EnvgChain
             cb.SetGlobalTexture(AgcId, _agcB);
             // the lens's blur (radius in detector pixels, at least half of one) is the filter's centre; the surround is the
             // same at twice the radius
-            float centre = Mathf.Max(t.Smoothing, 0.5f) * t.Oversample;
+            // (set at 24 pixels a degree: the same angle at the upscaled picture's)
+            float centre = Mathf.Max(t.Smoothing, 0.5f) * t.Oversample * (upscale ? t.GrainOut / 1.5f : 1f);
             Blur(cb, m, t.HistoryB!, t.Blurred!, centre * 0.5f, fineWidth, fineHeight, t.Across!);
             Blur(cb, m, t.Blurred!, t.Surround!, centre * 1.7320508f * 0.5f, fineWidth, fineHeight, t.Across!);
             cb.SetGlobalTexture(SurroundId, t.Surround);

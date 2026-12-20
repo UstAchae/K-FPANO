@@ -729,6 +729,7 @@ Shader "Justachae/FPANO/Outline"
             #pragma fragment fragDepth
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
             sampler2D_float _ThermalSceneZ;
+            float4 _CameraDepthTexture_TexelSize;
             float _ThermalSightsGone;   // 1: the frame's depth without the sights on the gun (SightLayer)
             float4 _EnvgJitter;   // xy: where this frame's sub-pixel offset put the picture (uv)
             float4 _EnvgFootprint; // xy: one sensor pixel (uv): its area is averaged
@@ -739,10 +740,14 @@ Shader "Justachae/FPANO/Outline"
                 // different distances even where each is smaller than a sensor pixel; a wall or the ground leave none)
                 float sd = 0, sx = 0, sy = 0;
                 float s[16];
+                // (the frame's pixels one for one, EnvgUpscaler: the pixel's own distance, and the roughness over a pixel
+                // and a half of the frame, since within one pixel there is only one value)
+                bool whole = _EnvgFootprint.x <= 0.0;
+                float2 area = whole ? 1.5 * _CameraDepthTexture_TexelSize.xy : _EnvgFootprint.xy;
                 [unroll] for (int y = 0; y < 4; y++)
                     [unroll] for (int x = 0; x < 4; x++)
                     {
-                        float2 at = toScreen(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * _EnvgFootprint.xy;
+                        float2 at = toScreen(i.uv) + _EnvgJitter.xy + (float2(x, y) - 1.5) * 0.25 * area;
                         float v = LinearEyeDepth(_ThermalSightsGone > 0.5 ? tex2Dlod(_ThermalSceneZ, float4(at, 0, 0)).r : tex2Dlod(_CameraDepthTexture, float4(at, 0, 0)).r);
                         s[y * 4 + x] = v;
                         sd += v;
@@ -758,6 +763,11 @@ Shader "Justachae/FPANO/Outline"
                     r += e * e;
                 }
                 float rough = sqrt(r / 16.0) / max(d, 0.05);
+                if (whole)
+                {
+                    float4 own = float4(toScreen(i.uv) + _EnvgJitter.xy, 0, 0);
+                    d = LinearEyeDepth(_ThermalSightsGone > 0.5 ? tex2Dlod(_ThermalSceneZ, own).r : tex2Dlod(_CameraDepthTexture, own).r);
+                }
                 return float4(d, rough, 0, 1);
             }
             ENDCG
@@ -1150,8 +1160,21 @@ Shader "Justachae/FPANO/Outline"
 
             // the sensor's picture shown smoothly on the display (a small gaussian over its pixels, not the blocks of a
             // magnified texture)
+            float _EnvgSharp;   // 1: the picture is already at the screen's density (EnvgUpscaler.cs): shown as sharp as it is
             float heatAt(float2 uv)
             {
+                if (_EnvgSharp > 0.5)
+                {
+                    // (Catmull-Rom, five taps: its pixels and the screen's do not fall together)
+                    float2 size = _EnvgHeatView_TexelSize.zw, p = uv * size, p1 = floor(p - 0.5) + 0.5, f = p - p1;
+                    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+                    float2 w12 = w1 + w2, p12 = (p1 + w2 / w12) / size, p0 = (p1 - 1.0) / size, p3 = (p1 + 2.0) / size;
+                    float4 w = float4(w12.x * w0.y, w0.x * w12.y, w3.x * w12.y, w12.x * w3.y);
+                    float mid = w12.x * w12.y;
+                    return (tex2Dlod(_EnvgHeatView, float4(p12.x, p0.y, 0, 0)).r * w.x + tex2Dlod(_EnvgHeatView, float4(p0.x, p12.y, 0, 0)).r * w.y
+                        + tex2Dlod(_EnvgHeatView, float4(p12, 0, 0)).r * mid + tex2Dlod(_EnvgHeatView, float4(p3.x, p12.y, 0, 0)).r * w.z
+                        + tex2Dlod(_EnvgHeatView, float4(p12.x, p3.y, 0, 0)).r * w.w) / (w.x + w.y + w.z + w.w + mid);
+                }
                 float2 t = _EnvgHeatView_TexelSize.xy;
                 float h = tex2D(_EnvgHeatView, uv).r * 0.25;
                 h += (tex2D(_EnvgHeatView, uv + float2(t.x, 0)).r + tex2D(_EnvgHeatView, uv - float2(t.x, 0)).r

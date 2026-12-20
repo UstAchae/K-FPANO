@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.110";
+    public const string Version = "0.2.111";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -212,7 +212,7 @@ internal static class EnvgFusion
     private static Shader? _shader;
     private static bool _bundleTried;
     internal static Material? Material;
-    internal static RenderTexture? Picture, Normals, Depth, Albedo, Heat2x, Seams, GeoSource, GeoAcross, GeoNear, GeoFar, HistoryA, HistoryB, Across, Blurred, Surround, Edges, Presence, Density, Glow, LocalSquare, LocalMoments, Ridge, AlbedoSoft, Motion, EdgeHistA, EdgeHistB, BodyMask, NormalsSoft, Foliage, HeatBase, GrassMask;
+    internal static RenderTexture? Picture, Normals, Depth, Albedo, Heat2x, Seams, GeoSource, GeoAcross, GeoNear, GeoFar, HistoryA, HistoryB, Across, Blurred, Surround, Edges, Presence, Density, Glow, LocalSquare, LocalMoments, Ridge, AlbedoSoft, Motion, EdgeHistA, EdgeHistB, BodyMask, NormalsSoft, Foliage, HeatBase, GrassMask, HeatRaw;
     private static Matrix4x4 _camToWorld = Matrix4x4.identity;
     private static Matrix4x4 _prevWorldToCam = Matrix4x4.identity;
     private static Vector2 _prevTan = Vector2.one;
@@ -233,6 +233,42 @@ internal static class EnvgFusion
     private static readonly AccessTools.FieldRef<SSAAPropagator, RenderTexture[]> PropagatorHdr =
         AccessTools.FieldRefAccess<SSAAPropagator, RenderTexture[]>("_resampledColorTargetHDR");
     private static int Oversample = 1;  // processing pixels per detector pixel, each way (热像渲染倍数)
+    // The thermal picture at the frame's own pixels, made finer by a DLSS of its own (EnvgUpscaler): the copies are then
+    // the frame's pixels one for one, its sub-pixel offset left in them. _outScale: the screen's pixels to one of them.
+    private static bool _raw;
+    private static float _outScale = 1f;
+    private static SSAAImpl? _ssaa;
+    private static Camera? _ssaaOf;
+    private static int _rawCropW, _rawCropH, _rawOf;   // (the largest crop so far: each new size makes a DLSS anew)
+
+    private static bool UpscalerFits(Camera main)
+    {
+        if (!ReferenceEquals(_ssaaOf, main))
+        {
+            _ssaaOf = main;
+            _ssaa = main.GetComponent<SSAAImpl>();
+        }
+        if (_ssaa == null || !_ssaa.UsesDLSSUpscaler() || Screen.width <= main.pixelWidth)
+            return false;
+        return EnvgUpscaler.Ready;
+    }
+
+    // a crop's size in the frame's pixels: by steps, and never smaller than it has been
+    private static void RawCrop(ref int w, ref int h, int fullWidth, int fullHeight)
+    {
+        if (!_raw)
+            return;
+        if (_rawOf != fullWidth)
+        {
+            _rawOf = fullWidth;
+            _rawCropW = _rawCropH = 0;
+        }
+        _rawCropW = Mathf.Max(_rawCropW, Mathf.Min(fullWidth, (w + 31) / 32 * 32));
+        _rawCropH = Mathf.Max(_rawCropH, Mathf.Min(fullHeight, (h + 31) / 32 * 32));
+        w = _rawCropW;
+        h = _rawCropH;
+    }
+
     private static int _sensorWidth, _sizedFor;   // the sensor's width, kept at the widest view seen (see RenderThermal)
     // the main camera's own deferred buffers of this frame, copied during its render (it has everything you see)
     private static CommandBuffer? _mainCopy;
@@ -278,6 +314,7 @@ internal static class EnvgFusion
             _screenCropW = Mathf.Min(fullWidth, needW + 8);
         if (needH > _screenCropH || _screenCropH > fullHeight)
             _screenCropH = Mathf.Min(fullHeight, needH + 8);
+        RawCrop(ref _screenCropW, ref _screenCropH, fullWidth, fullHeight);
         int w = _screenCropW, h = _screenCropH;
         int x = Mathf.Clamp((fullWidth - w) / 2, 0, fullWidth - w), y = Mathf.Clamp((fullHeight - h) / 2, 0, fullHeight - h);
         return new Vector4((float)x / fullWidth, (float)y / fullHeight, (float)w / fullWidth, (float)h / fullHeight);
@@ -304,6 +341,7 @@ internal static class EnvgFusion
             _cropW = Mathf.Min(fullWidth, needW + 8);
         if (needH > _cropH || _cropH > fullHeight)
             _cropH = Mathf.Min(fullHeight, needH + 8);
+        RawCrop(ref _cropW, ref _cropH, fullWidth, fullHeight);
         int w = _cropW, h = _cropH;
         halfW = 0.5f * w / fullWidth;
         halfH = 0.5f * h / fullHeight;
@@ -541,6 +579,7 @@ internal static class EnvgFusion
     private static bool LinesShown => (EnvgFusionPlugin.Show?.Value ?? EnvgFusionPlugin.ShowOutline) == EnvgFusionPlugin.ShowOutline;
 
     // the processing chain's input from the mod: this frame's textures, the camera and the settings
+    private static readonly System.Action<CommandBuffer, RenderTexture, RenderTexture, Vector4, bool> Upscale = EnvgUpscaler.Draw;
     private static EnvgChainInput ChainInput(int width, int height)
     {
         EnvgChainInput t = _chain;
@@ -552,6 +591,13 @@ internal static class EnvgFusion
         t.MotionReady = _motionReady; t.Frame = Time.frameCount;
         t.Width = width; t.Height = height; t.Oversample = Oversample;
         t.Grain = EnvgFusionPlugin.PixelsPerDegree / 16f;
+        t.Upscale = _raw ? Upscale : null;
+        t.HeatRaw = HeatRaw;
+        if (_raw && _main != null)
+        {
+            t.Grain *= (float)_main.pixelWidth / Mathf.Max(_sensorWidth, 1);
+            t.GrainOut = t.Grain * _outScale;
+        }
         t.Lines = LinesShown;
         t.CamToWorld = _camToWorld; t.Tan = _tan; t.DeltaTime = Time.unscaledDeltaTime;
         t.Amount = EnvgFusionPlugin.Amount?.Value ?? 1f;
@@ -1011,7 +1057,7 @@ internal static class EnvgFusion
             return;
         }
         _grassMaskCb.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
-        _grassMaskCb.SetGlobalVector(FootprintId, new Vector4(_crop.z / GrassMask.width, _crop.w / GrassMask.height, 0f, 0f));
+        _grassMaskCb.SetGlobalVector(FootprintId, Footprint(GrassMask));
         _grassMaskCb.Blit(GrassScreenId, GrassMask, Material, 32);
         _grassMaskCb.ReleaseTemporaryRT(GrassScreenId);
     }
@@ -1123,6 +1169,7 @@ internal static class EnvgFusion
             return false;
         }
         Material = new Material(_shader) { hideFlags = HideFlags.DontSave };
+        EnvgUpscaler.Shader = BundleShader("Hidden/Justachae/EnvgUpscale");
         if (_i2Shader != null && _i2Shader.isSupported)
             _i2Material = new Material(_i2Shader) { hideFlags = HideFlags.DontSave };
         else
@@ -1187,6 +1234,8 @@ internal static class EnvgFusion
         _abcDraw?.Release();
         _abcDraw = null;
         EnvgChain.Release();
+        EnvgUpscaler.Release();
+        Free(ref HeatRaw);
         Free(ref _abcCoarse);
         Free(ref _abcMean);
         Free(ref AbcA);
@@ -1300,11 +1349,21 @@ internal static class EnvgFusion
         {
             _sizedFor = sizedFor;
             _sensorWidth = 0;
-            Oversample = Mathf.Clamp(EnvgFusionPlugin.RenderScale?.Value ?? 1, 1, 2);
         }
         _sensorWidth = Mathf.Max(_sensorWidth, wanted);
         int fullWidth = _sensorWidth;
         int fullHeight = Mathf.Max(16, Mathf.RoundToInt(fullWidth * (float)main.pixelHeight / Mathf.Max(main.pixelWidth, 1)));
+        _raw = UpscalerFits(main);
+        _outScale = _raw ? (float)Screen.width / main.pixelWidth : 1f;
+        if (_raw)
+        {
+            // (the sensor is the frame itself)
+            fullWidth = main.pixelWidth;
+            fullHeight = main.pixelHeight;
+            Oversample = 1;
+        }
+        else
+            Oversample = Mathf.Clamp(EnvgFusionPlugin.RenderScale?.Value ?? 1, 1, 2);
         _cropPrev = _crop;
         _crop = CropFor(fullWidth, fullHeight);
         Shader.SetGlobalVector(CropId, _crop);
@@ -1318,6 +1377,9 @@ internal static class EnvgFusion
                 + " of the sensor's " + fullWidth + "x" + fullHeight + " (crop " + _crop.x.ToString("F3") + "," + _crop.y.ToString("F3") + " size " + _crop.z.ToString("F3") + "x" + _crop.w.ToString("F3") + ")");
         }
         int fineWidth = width * Oversample, fineHeight = height * Oversample;
+        int outWidth = _raw ? Mathf.RoundToInt(width * _outScale) : fineWidth, outHeight = _raw ? Mathf.RoundToInt(height * _outScale) : fineHeight;
+        if (_raw)
+            Ensure(ref HeatRaw, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO heat at the frame's pixels");
         Ensure(ref Picture, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO thermal");
         RenderTexture normals = Ensure(ref Normals, fineWidth, fineHeight, 0, RenderTextureFormat.ARGB32, "Justachae F-PANO normals");
         RenderTexture depth = Ensure(ref Depth, fineWidth, fineHeight, 0, RenderTextureFormat.RGFloat, "Justachae F-PANO depth");
@@ -1328,29 +1390,29 @@ internal static class EnvgFusion
         Ensure(ref GeoAcross, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO geometry across");
         Ensure(ref GeoNear, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO geometry near");
         Ensure(ref GeoFar, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO geometry far");
-        Ensure(ref HistoryA, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO history A");
-        Ensure(ref HistoryB, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO history B");
-        Ensure(ref Across, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO across");
-        Ensure(ref Blurred, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO blurred");
-        Ensure(ref Surround, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO surround");
-        Ensure(ref Edges, width * Oversample, height * Oversample, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges");
-        Ensure(ref Ridge, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line centres");
+        Ensure(ref HistoryA, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO history A");
+        Ensure(ref HistoryB, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO history B");
+        Ensure(ref Across, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO across");
+        Ensure(ref Blurred, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO blurred");
+        Ensure(ref Surround, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO surround");
+        Ensure(ref Edges, outWidth, outHeight, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges");
+        Ensure(ref Ridge, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line centres");
         Ensure(ref Motion, fineWidth, fineHeight, 0, RenderTextureFormat.RGHalf, "Justachae F-PANO motion");
         Ensure(ref NormalsSoft, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO normals, averaged");
         Ensure(ref Foliage, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO foliage");
         Ensure(ref HeatBase, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO heat base");
         Ensure(ref GrassMask, fineWidth, fineHeight, 0, RenderTextureFormat.RHalf, "Justachae F-PANO grass mask");
         Ensure(ref BodyMask, fineWidth, fineHeight, 0, RenderTextureFormat.RGHalf, "Justachae F-PANO body heat");
-        if (EdgeHistA == null || EdgeHistA.width != width * Oversample || EdgeHistA.height != height * Oversample)
+        if (EdgeHistA == null || EdgeHistA.width != outWidth || EdgeHistA.height != outHeight)
             EnvgChain.ResetHistory();
-        Ensure(ref EdgeHistA, width * Oversample, height * Oversample, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges, followed A");
-        Ensure(ref EdgeHistB, width * Oversample, height * Oversample, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges, followed B");
+        Ensure(ref EdgeHistA, outWidth, outHeight, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges, followed A");
+        Ensure(ref EdgeHistB, outWidth, outHeight, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges, followed B");
         Ensure(ref AlbedoSoft, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO albedo, averaged");
-        Ensure(ref Presence, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line presence");
-        Ensure(ref Density, Mathf.Max(width * Oversample / 2, 16), Mathf.Max(height * Oversample / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line density, half size");   // (wide and smooth: half the size)
-        Ensure(ref Glow, Mathf.Max(width * Oversample / 2, 16), Mathf.Max(height * Oversample / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line glow, half size");   // (wide and smooth: half the size)
-        Ensure(ref LocalSquare, width * Oversample, height * Oversample, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO heat squared");
-        Ensure(ref LocalMoments, Mathf.Max(width * Oversample / 2, 16), Mathf.Max(height * Oversample / 2, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO local moments, half size");   // (wide and smooth: half the size)
+        Ensure(ref Presence, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line presence");
+        Ensure(ref Density, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line density, half size");   // (wide and smooth: half the size)
+        Ensure(ref Glow, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line glow, half size");   // (wide and smooth: half the size)
+        Ensure(ref LocalSquare, outWidth, outHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO heat squared");
+        Ensure(ref LocalMoments, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO local moments, half size");   // (wide and smooth: half the size)
 
         {
             // the main camera's own frame, the only one drawn
@@ -1384,6 +1446,13 @@ internal static class EnvgFusion
             // the frame is drawn with a sub-pixel offset (temporal anti-aliasing): read it back from where it is, so
             // the copies stay put
             Vector2 jitter = new Vector2(drawn.m02 - unjittered.m02, drawn.m12 - unjittered.m12) * -0.5f;
+            if (_raw)
+            {
+                // (not here: the offset is what the upscaler makes the finer picture from)
+                EnvgUpscaler.Jitter = new Vector2(jitter.x * main.pixelWidth, jitter.y * main.pixelHeight);
+                EnvgUpscaler.Ratio = _outScale;
+                jitter = Vector2.zero;
+            }
             CopyMain(main, normals, depth, albedo, jitter);
             FinishGrassMask(jitter);
             CheckGrassMask();
@@ -1748,8 +1817,11 @@ internal static class EnvgFusion
     private static void SourceIn(CommandBuffer cb, RenderTexture like, Vector2 jitter)
     {
         cb.SetGlobalVector(JitterId, new Vector4(jitter.x, jitter.y, 0f, 0f));
-        cb.SetGlobalVector(FootprintId, new Vector4(_crop.z / like.width, _crop.w / like.height, 0f, 0f));
+        cb.SetGlobalVector(FootprintId, Footprint(like));
     }
+
+    // (the frame's pixels one for one: each as it is, nothing averaged)
+    private static Vector4 Footprint(RenderTexture like) => _raw ? Vector4.zero : new Vector4(_crop.z / like.width, _crop.w / like.height, 0f, 0f);
 
     // the window glass, and the lens of the magnified scope the game aims through, laid over the copies as an even surface
     // of their own (colour, normal, depth): long-wave infrared does not pass glass. A red dot's or holographic sight's
