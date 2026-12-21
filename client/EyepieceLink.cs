@@ -41,6 +41,17 @@ internal static class EyepieceLink
         try { _configure.Invoke(null, _configureArgs); } catch (Exception) { _configure = null; }
     }
 
+    // the display's writing drawn by us after K-3PS-C has put the heat out of focus near (2.0.61; without it, with the picture)
+    internal static bool WritesAfter { get; private set; }
+    private static void BindWriting(Type type)
+    {
+        MethodInfo? overlay = type.GetMethod("RegisterOverlay", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string), typeof(Action<RenderTexture>) }, null);
+        if (overlay == null)
+            return;
+        overlay.Invoke(null, new object[] { DeviceNode, new Action<RenderTexture>(EnvgFusion.WriteOver) });
+        WritesAfter = true;
+    }
+
     internal static void Bind()
     {
         try
@@ -82,6 +93,7 @@ internal static class EyepieceLink
                 EnvgFusionPlugin.Log?.LogWarning("F-PANO: K-3PS-C's EyepieceFusion is missing a member: the picture goes over the screen");
                 return;
             }
+            BindWriting(type);
             register.Invoke(null, new object[] { DeviceNode, new Func<RenderTexture, RenderTexture, bool>(EnvgFusion.FuseInto) });
             _configure = type.GetMethod("Configure", BindingFlags.Public | BindingFlags.Static, null,
                 new[] { typeof(string), typeof(Vector2), typeof(float) }, null);

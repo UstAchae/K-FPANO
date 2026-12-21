@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.125";
+    public const string Version = "0.2.126";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -788,7 +788,10 @@ internal static class EnvgFusion
         _fuseDraw.SetRenderTarget(dest);
         _fuseDraw.SetViewport(new Rect(0f, 0f, dest.width, dest.height));
         _fuseDraw.DrawMesh(_fuseQuad, Matrix4x4.identity, Material, 0, pass);
-        DrawHeading(_fuseDraw, at, dest, settled, EyepieceLink.FusedRect.y * radius * share, EyepieceLink.FusedRect.x * radius * share / aspect);
+        // (its writing: after this, by K-3PS-C, over the picture put out of focus near, where it asks for it so)
+        _writeAt = at; _writeSettled = settled; _writeHigh = EyepieceLink.FusedRect.y * radius * share; _writeWide = EyepieceLink.FusedRect.x * radius * share / aspect;
+        if (!EyepieceLink.WritesAfter)
+            DrawHeading(_fuseDraw, _writeAt, dest, _writeSettled, _writeHigh, _writeWide);
         Graphics.ExecuteCommandBuffer(_fuseDraw);
         // the screen's own draw keeps the field at the centre
         Material.SetVector(FieldAtId, Vector4.zero);
@@ -801,6 +804,23 @@ internal static class EnvgFusion
         return true;
     }
     private static CommandBuffer? _fuseDraw;
+
+    // What the display writes over the picture (EyepieceFusion.RegisterOverlay, K-3PS-C 2.0.61): called right after FuseInto
+    // on the same frame, once what is near is out of focus, so that the writing stays sharp over the gun.
+    private static float _writeSettled, _writeHigh, _writeWide;
+    private static Vector4 _writeAt;
+    private static CommandBuffer? _writeDraw;
+    internal static void WriteOver(RenderTexture dest)
+    {
+        if (_fusedFrame != Time.frameCount || Material == null || _fuseQuad == null)
+            return;
+        _writeDraw ??= new CommandBuffer { name = "Justachae F-PANO writing" };
+        _writeDraw.Clear();
+        _writeDraw.SetRenderTarget(dest);
+        _writeDraw.SetViewport(new Rect(0f, 0f, dest.width, dest.height));
+        DrawHeading(_writeDraw, _writeAt, dest, _writeSettled, _writeHigh, _writeWide);
+        Graphics.ExecuteCommandBuffer(_writeDraw);
+    }
 
     // ---- the heading HUD (the F-PANO's digital compass): a ring inside the thermal picture, top centre, with the
     // heading in degrees (turning right raises it). North is
