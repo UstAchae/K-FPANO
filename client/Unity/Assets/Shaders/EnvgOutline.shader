@@ -1154,9 +1154,7 @@ Shader "Justachae/FPANO/Outline"
 
         // 21: fusion, as the device's own pictures show it: within the thermal rectangle the long-wave picture on the
         // overlay display, nearly opaque (the tubes' picture shows through a little), in its sepia, from dark brown to
-        // cream; white hot (warm light) or black hot (cold light). The gain control spreads the scene's temperatures
-        // over the display (a soft curve around the mean, as a histogram does), and a local detail boost keeps the
-        // small differences (a face, the gear, the grass) visible next to the large ones.
+        // cream; white hot (warm light) or black hot (cold light). The scene at the T-7's own levels, people over it.
         Pass
         {
             Blend SrcAlpha OneMinusSrcAlpha
@@ -1165,8 +1163,6 @@ Shader "Justachae/FPANO/Outline"
             #pragma fragment fragFusion
             float4 _EnvgFusion;          // x: 1 white hot, -1 black hot; y: opacity
             float4 _EnvgHeatView_TexelSize;
-            sampler2D _EnvgLocal;        // the heat's mean and mean square around each point
-            float4 _EnvgGainLimit;       // x: the smallest spread the gain stretches (C/100)
 
             // the sensor's picture shown smoothly on the display (a small gaussian over its pixels, not the blocks of a
             // magnified texture)
@@ -1194,8 +1190,20 @@ Shader "Justachae/FPANO/Outline"
                 return h;
             }
 
-            sampler2D _EnvgHeLut;        // 256 x 1: the plateau-equalized display level of each temperature
-            float4 _EnvgHeRange;         // x: the lowest temperature of the range (C/100), y: 1 / its span, z: the scene's share of the display, w: 1 / from there to skin
+            // The display's level of a temperature. The scene (the air to the air + 8, all the game's method can give it)
+            // as the T-7 shows it, measured on the user's recording of 2026-12-21 (of 255): white hot sky 37, trees 51,
+            // grass 60 (46 to 72), snow 89; black hot sky 160, trees 139, grass 127, snow 90. Always the same, whatever
+            // is in view, as there. What is hotter goes on from there to skin at the display's end: a vest, a pack and
+            // clothes well clear of the scene and still apart.
+            float levelOf(float c, float hot)
+            {
+                float scene = pow(saturate((c - _EnvgThermo.x) / 8.0) + 1e-5, 0.8);
+                float over = c - _EnvgThermo.x - 8.3;
+                float body = over > 0.0 ? pow(saturate(over / max(25.7 - _EnvgThermo.x, 2.0)), 0.3) : 0.0;
+                float white = 35.0 + 55.0 * scene + 138.0 * body;
+                float black = 163.0 - 74.0 * scene - 65.0 * body;
+                return (hot < 0.0 ? black : white) / 255.0;
+            }
 
             float4 fragFusion(v2f i) : SV_Target
             {
@@ -1204,21 +1212,10 @@ Shader "Justachae/FPANO/Outline"
                     return float4(0, 0, 0, 0);
                 float2 tuv = toChain(i.uv);
                 field *= beyondLens(tuv);
-                // the picture in two layers, as a thermal core's detail enhancement makes it: the base (the heat averaged
-                // over one surface only, so no halo crosses an edge), equalized over the display; the detail (the heat
-                // less its base: a face, the gear, the bark), added on top
                 float h = heatAt(tuv);
-                float base = tex2D(_EnvgHeatView, tuv).a;
-                float x = saturate((base - _EnvgHeRange.x) * _EnvgHeRange.y);
-                float v = tex2D(_EnvgHeLut, float2(x * (255.0 / 256.0) + 0.5 / 256.0, 0.5)).r;
-                // the scene in the lower part of the display; the rest for what is hotter than the scene can be, by how
-                // hot it is. Someone far off is under a hundredth of the picture: with the display given to the scene
-                // they were held at the level of its warmest grass
-                float over = (h - _EnvgHeRange.x) - 1.0 / _EnvgHeRange.y;
-                v = saturate(v + clamp((h - base) * _EnvgHeRange.y * 2.5, -0.2, 0.2) * saturate(1.0 - over * 100.0)) * _EnvgHeRange.z;
-                v += (1.0 - _EnvgHeRange.z) * pow(saturate(over * _EnvgHeRange.w) + 1e-5, 0.8);
-                if (_EnvgFusion.x < 0.0)
-                    v = 1.0 - v;
+                float level = levelOf(h * 100.0, _EnvgFusion.x);
+                // (the sepia's own brightness: 24 at its dark end, 126 in the middle, 228 at its light end)
+                float v = saturate((level - 0.095) / 0.799);
                 // the sepia of the device's display, dark brown to cream (display values, as the frame holds them)
                 float3 dark = float3(0.13, 0.09, 0.05), mid = float3(0.55, 0.43, 0.30), light = float3(0.96, 0.89, 0.75);
                 float3 c = v < 0.5 ? lerp(dark, mid, v * 2.0) : lerp(mid, light, v * 2.0 - 1.0);

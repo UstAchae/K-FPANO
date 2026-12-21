@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.128";
+    public const string Version = "0.2.129";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -378,27 +378,6 @@ internal static class EnvgFusion
     private static readonly int SceneUnderId = Shader.PropertyToID("_EnvgScene");
     private static readonly int WashoutId = Shader.PropertyToID("_EnvgWashout");
     private static bool _loggedScene;
-    private static bool _hePending;
-    private static float _heLastTime;
-
-    // the fused display's equalization, from the small picture of this frame read back (a frame or two later)
-    private static void RequestHistogram()
-    {
-        string show = EnvgFusionPlugin.Show?.Value ?? "";
-        if (_hePending || EnvgChain.HeSmall == null || !SystemInfo.supportsAsyncGPUReadback
-            || (show != EnvgFusionPlugin.ShowFusion && show != EnvgFusionPlugin.ShowBlackHot))
-            return;
-        _hePending = true;
-        AsyncGPUReadback.Request(EnvgChain.HeSmall, 0, TextureFormat.RFloat, request =>
-        {
-            _hePending = false;
-            if (request.hasError)
-                return;
-            float now = Time.unscaledTime;
-            EnvgChain.BuildLut(request.GetData<float>(), (EnvgFusionPlugin.MinSpread?.Value ?? 3f) * 4f, EnvgFusionPlugin.AirTemperature?.Value ?? 15f, now - _heLastTime, false);
-            _heLastTime = now;
-        });
-    }
     private static readonly int FusionId = Shader.PropertyToID("_EnvgFusion");
 
     // a mode switched: the thermal picture starts anew (no lines or history from before)
@@ -667,7 +646,6 @@ internal static class EnvgFusion
             if (EnvgFusionPlugin.Show?.Value == EnvgFusionPlugin.ShowI2 || EnvgPods.RightShown <= 0f)
                 return;
             Graphics.ExecuteCommandBuffer(_overlayDraw); EnvgChain.Ran = Time.frameCount;
-            RequestHistogram();
             // Drawn the way SSAAImpl draws the frame: its target, the full output as the viewport (the camera's own is
             // still the smaller render size here) and its full-screen mesh, flipped as it flips it.
             string show = EnvgFusionPlugin.Show?.Value ?? EnvgFusionPlugin.ShowOutline;
@@ -737,7 +715,6 @@ internal static class EnvgFusion
             // the chain and the latency ring move on once a frame, however many times the eyepieces ask
             _fusedFrame = Time.frameCount;
             Graphics.ExecuteCommandBuffer(_overlayDraw); EnvgChain.Ran = Time.frameCount;
-            RequestHistogram();
             DelayThermal(show);
         }
         if (_fuseQuad == null)
