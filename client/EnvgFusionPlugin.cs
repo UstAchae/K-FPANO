@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.127";
+    public const string Version = "0.2.128";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -395,7 +395,7 @@ internal static class EnvgFusion
             if (request.hasError)
                 return;
             float now = Time.unscaledTime;
-            EnvgChain.BuildLut(request.GetData<float>(), (EnvgFusionPlugin.MinSpread?.Value ?? 3f) * 4f, now - _heLastTime, false);
+            EnvgChain.BuildLut(request.GetData<float>(), (EnvgFusionPlugin.MinSpread?.Value ?? 3f) * 4f, EnvgFusionPlugin.AirTemperature?.Value ?? 15f, now - _heLastTime, false);
             _heLastTime = now;
         });
     }

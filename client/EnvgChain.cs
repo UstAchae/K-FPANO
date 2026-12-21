@@ -130,6 +130,7 @@ internal static class EnvgChain
     private static readonly float[] _heLevels = new float[HeBins], _heTarget = new float[HeBins];
     private static readonly int[] _heCount = new int[HeBins], _heFine = new int[1024];
     private static float _heLo = 0.1f, _heHi = 0.2f;
+    private const float SceneShare = 0.7f;   // of the display, for the scene; the rest for what is hotter
     private static bool _heValid;
     private static readonly int HeLutId = Shader.PropertyToID("_EnvgHeLut");
     private static readonly int HeRangeId = Shader.PropertyToID("_EnvgHeRange");
@@ -137,7 +138,7 @@ internal static class EnvgChain
     // From the small picture's temperatures: the range (1st to 99th percentile, at least minSpan wide), a histogram over
     // it with each bin held to a plateau (a large even area, the sky or a wall, can't take the whole display), its
     // cumulative sum as the display level, mixed a quarter with a straight ramp; followed over half a second.
-    internal static void BuildLut(Unity.Collections.NativeArray<float> values, float minSpanC, float dt, bool instant)
+    internal static void BuildLut(Unity.Collections.NativeArray<float> values, float minSpanC, float airC, float dt, bool instant)
     {
         int n = values.Length;
         if (n == 0)
@@ -178,6 +179,9 @@ internal static class EnvgChain
             lo = mid - 0.5f * minSpan;
             hi = mid + 0.5f * minSpan;
         }
+        // (no higher than the scene's own surfaces go, by the game's method the air + 8: people stand over it, near or far,
+        // and do not take the scene's part of the display as they come near)
+        hi = Mathf.Max(Mathf.Min(hi, (airC + 8f) / 100f), lo + 0.01f);
         System.Array.Clear(_heCount, 0, HeBins);
         float scale = HeBins / (hi - lo);
         int inRange = 0;
@@ -218,7 +222,7 @@ internal static class EnvgChain
         _heLut.SetPixelData(_heLevels, 0);
         _heLut.Apply(false, false);
         Shader.SetGlobalTexture(HeLutId, _heLut);
-        Shader.SetGlobalVector(HeRangeId, new Vector4(_heLo, 1f / Mathf.Max(_heHi - _heLo, 1e-5f), 0f, 0f));
+        Shader.SetGlobalVector(HeRangeId, new Vector4(_heLo, 1f / Mathf.Max(_heHi - _heLo, 1e-5f), SceneShare, 1f / Mathf.Max(0.34f - _heHi, 0.02f)));
     }
 
     internal static void Release()

@@ -158,7 +158,7 @@ public static class EnvgPreview
             small.ReadPixels(new Rect(0, 0, small.width, small.height), 0, 0);
             small.Apply();
             RenderTexture.active = null;
-            EnvgChain.BuildLut(small.GetPixelData<float>(0), t.MinSpread * 4f, 0f, true);
+            EnvgChain.BuildLut(small.GetPixelData<float>(0), t.MinSpread * 4f, 15f, 0f, true);
         }
         bool display = File.Exists(Path.Combine(dump, "screen.raw"));   // the game's own frame: display values already
         _displayGain = 1f;

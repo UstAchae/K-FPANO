@@ -964,6 +964,11 @@ Shader "Justachae/FPANO/Outline"
                         float cover = tex2D(_EnvgGrassMask, i.uv).r;
                         native -= cover * _EnvgGrassGain.x * (0.6 + 0.8 * patchesN);
                     }
+                    // (the full heat: whatever someone wears over what the scene can reach (the air + 8), the rifle aside.
+                    // From the surface's own colour a vest was at 19 to 20 C, in the middle of the grass's 15 to 21, and
+                    // people were lost in it: the user's picture, 2026-12-21)
+                    if (_EnvgThermo2.w < 1.1)
+                        native = lerp(native, max(native, air + 8.0), smoothstep(0.09, 0.14, hotBody));
                     native = lerp(native, 34.0, hotBody);
                     // clothes hang in folds: where the cloth bulges it stands off the body and is cooler, in the creases
                     // it lies on it and is warmer. The bulge from how the normals turn across the point, within the cloth
@@ -1190,7 +1195,7 @@ Shader "Justachae/FPANO/Outline"
             }
 
             sampler2D _EnvgHeLut;        // 256 x 1: the plateau-equalized display level of each temperature
-            float4 _EnvgHeRange;         // x: the lowest temperature of the range (C/100), y: 1 / its span
+            float4 _EnvgHeRange;         // x: the lowest temperature of the range (C/100), y: 1 / its span, z: the scene's share of the display, w: 1 / from there to skin
 
             float4 fragFusion(v2f i) : SV_Target
             {
@@ -1206,7 +1211,12 @@ Shader "Justachae/FPANO/Outline"
                 float base = tex2D(_EnvgHeatView, tuv).a;
                 float x = saturate((base - _EnvgHeRange.x) * _EnvgHeRange.y);
                 float v = tex2D(_EnvgHeLut, float2(x * (255.0 / 256.0) + 0.5 / 256.0, 0.5)).r;
-                v = saturate(v + clamp((h - base) * _EnvgHeRange.y * 2.5, -0.2, 0.2));
+                // the scene in the lower part of the display; the rest for what is hotter than the scene can be, by how
+                // hot it is. Someone far off is under a hundredth of the picture: with the display given to the scene
+                // they were held at the level of its warmest grass
+                float over = (h - _EnvgHeRange.x) - 1.0 / _EnvgHeRange.y;
+                v = saturate(v + clamp((h - base) * _EnvgHeRange.y * 2.5, -0.2, 0.2) * saturate(1.0 - over * 100.0)) * _EnvgHeRange.z;
+                v += (1.0 - _EnvgHeRange.z) * pow(saturate(over * _EnvgHeRange.w) + 1e-5, 0.8);
                 if (_EnvgFusion.x < 0.0)
                     v = 1.0 - v;
                 // the sepia of the device's display, dark brown to cream (display values, as the frame holds them)
