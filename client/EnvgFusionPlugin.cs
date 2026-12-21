@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.124";
+    public const string Version = "0.2.125";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1410,12 +1410,12 @@ internal static class EnvgFusion
             EnvgChain.ResetHistory();
         Ensure(ref EdgeHistA, outWidth, outHeight, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges, followed A");
         Ensure(ref EdgeHistB, outWidth, outHeight, 0, RenderTextureFormat.RHalf, "Justachae F-PANO edges, followed B");
-        Ensure(ref AlbedoSoft, fineWidth, fineHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO albedo, averaged");
+        Ensure(ref AlbedoSoft, Mathf.Max(fineWidth / 2, 16), Mathf.Max(fineHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO albedo, averaged, half size");
         Ensure(ref Presence, outWidth, outHeight, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line presence");
         Ensure(ref Density, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line density, half size");   // (wide and smooth: half the size)
-        Ensure(ref Glow, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line glow, half size");   // (wide and smooth: half the size)
+        Ensure(ref Glow, Mathf.Max(outWidth / 4, 16), Mathf.Max(outHeight / 4, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line glow, quarter size");   // (wide and smooth: a quarter of the size)
         Ensure(ref LocalSquare, outWidth, outHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO heat squared");
-        Ensure(ref LocalMoments, Mathf.Max(outWidth / 2, 16), Mathf.Max(outHeight / 2, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO local moments, half size");   // (wide and smooth: half the size)
+        Ensure(ref LocalMoments, Mathf.Max(outWidth / 4, 16), Mathf.Max(outHeight / 4, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO local moments, quarter size");   // (wide and smooth: a quarter of the size)
 
         {
             // the main camera's own frame, the only one drawn
