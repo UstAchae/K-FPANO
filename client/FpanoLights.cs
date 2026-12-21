@@ -45,6 +45,7 @@ internal static class FpanoLights
     {
         try
         {
+            Ready(__instance);
             if (togglesActive || !changesState || __instance == null || !__instance.IsYourPlayer)
                 return true;
             IEnumerable<TacticalComboVisualController> all = Controllers(__instance);
@@ -63,10 +64,47 @@ internal static class FpanoLights
         }
     }
 
+    internal static bool Busy(Player player) => Animating(player);
+    private static float _busySince = -1f;
+    private static Player? _busyOf;
+
+    // The game keeps the list of the head's lights from the last change of the helmet's model, and a "busy" mark for the
+    // 1.4 s of the hand's motion, taken off by a coroutine. A list without the rails' lights is taken again; a mark
+    // still there long after (its coroutine stopped) is taken off. Only on a key press.
+    private static void Ready(Player player)
+    {
+        if (player == null || !player.IsYourPlayer)
+            return;
+        if (Animating(player))
+        {
+            if (_busyOf != player || _busySince < 0f) { _busyOf = player; _busySince = Time.time; }
+            else if (Time.time - _busySince > 3f)
+            {
+                Animating(player) = false;
+                _busySince = -1f;
+                FpanoLightLog.Write("REPAIRED: the head lights' busy mark was left on");
+            }
+        }
+        else
+            _busySince = -1f;
+        bool any = false;
+        foreach (TacticalComboVisualController c in Controllers(player))
+        {
+            if (c == null) { any = false; break; }
+            any = true;
+        }
+        if (!any && player.PlayerBones.Head.Original.GetComponentInChildren<TacticalComboVisualController>(true) != null)
+        {
+            player.OnHelmetViewChange(null);
+            FpanoLightLog.Write("REPAIRED: the head lights were not known; taken again");
+        }
+    }
+
     // the mode of the lights wanted moved on, as the game's SwitchHeadLights does it: side "" = all but the rails' front
     // lights; LeftSlot / RightSlot = only the light in that slot
     private static void Switch(Player player, string side)
     {
+        Ready(player);
         if (Animating(player) || !player.StateIsSuitableForHandInput)
             return;
         bool changed = false;
@@ -86,6 +124,7 @@ internal static class FpanoLights
     // once a frame, from the plugin's Update: the two side keys
     internal static void Update()
     {
+        FpanoLightLog.Update();
         var left = EnvgFusionPlugin.LeftLight;
         var right = EnvgFusionPlugin.RightLight;
         bool l = left != null && left.Value.IsDown(), r = right != null && right.Value.IsDown();

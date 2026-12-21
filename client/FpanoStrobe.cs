@@ -62,9 +62,15 @@ internal static class FpanoGlow
         if (_material == null || _quad == null)
             return;
         if (EyepieceLink.DrawIr(_quad, lens.localToWorldMatrix, _material, block))
+        {
+            FpanoLightLog.IrInTubes++;
             return;
+        }
         if (NightVisionOn())
+        {
+            FpanoLightLog.IrDraws++;
             Graphics.DrawMesh(_quad, lens.localToWorldMatrix, _material, lens.gameObject.layer, null, 0, block, false, false, false);
+        }
     }
 
     // the game's night vision on (as IkLight shows the IR lights)
@@ -149,6 +155,11 @@ internal sealed class FpanoStrobe : MonoBehaviour
     private MaterialPropertyBlock? _domeBlock;
     private int _domeMode = -1;
 
+    // (measuring, FpanoLightLog)
+    internal string Describe(EFT.InventoryLogic.LightComponent? shown) =>
+        " (strobe: " + (isActiveAndEnabled ? "runs" : "DOES NOT RUN") + ", " + (_state == null ? "no state" : ReferenceEquals(_state, shown) ? "its own state" : "ANOTHER ITEM'S STATE on " + _state.IsActive + " mode " + _state.SelectedMode)
+        + ", dome " + (_domeBlock != null) + ", glow " + (_block != null) + ", layer " + gameObject.layer + ")";
+
     private static Material? DomeMaterial()
     {
         if (_domeMaterial != null || _domeTried)
@@ -231,6 +242,7 @@ internal sealed class FpanoStrobe : MonoBehaviour
             Matrix4x4 at = _dome.localToWorldMatrix;
             for (int sub = 0; sub < _domeMesh.subMeshCount; sub++)
                 Graphics.DrawMesh(_domeMesh, at, _domeMaterial, layer, null, sub, _domeBlock, false, false, false);
+            FpanoLightLog.DomeDraws++;
             return;
         }
         if (_block == null || _lens == null)
