@@ -106,6 +106,7 @@ internal static class EnvgChain
     private static bool _upscaleValid;   // the upscaler holds last frame's picture
     private static readonly int SharpId = Shader.PropertyToID("_EnvgSharp");
     // the scene's temperatures by the game's method (the air to the air + 8), C/100: what the upscaler keeps finest
+    private static readonly int UpEndsId = Shader.PropertyToID("_EnvgUpEnds");
     private static Vector4 SceneRange(float air) => new Vector4(air / 100f, 100f / 8f, 0f, 0f);
 
     // the heat picture's own history (pass 36), ping-ponged
@@ -259,6 +260,9 @@ internal static class EnvgChain
                 Blur(cb, m, t.HeatRaw!, t.HeatBase, 3f * wide, fineWidth, fineHeight, sceneAcross, true);
                 Step(cb, t.HeatBase, t.HeatRaw, m, 30);
             }
+            // (the full heat shows whatever is colder than the air as the air: its sky goes no lower. The outline keeps the
+            // sky's own cold, 25 under the air, as pass 14 makes it)
+            cb.SetGlobalVector(UpEndsId, new Vector4((t.Lines ? t.Air - 25f : t.Air) / 100f, Mathf.Max(t.Air + 10f, 36f) / 100f, 0f, 0f));
             t.Upscale!(cb, t.HeatRaw!, t.HistoryB!, SceneRange(t.Air), !_upscaleValid || !t.MotionReady);
             _upscaleValid = true;
             _heatHistoryValid = false;
