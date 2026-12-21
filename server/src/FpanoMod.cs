@@ -20,7 +20,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Justachae's F-PANO";
     public string Author { get; init; } = "UstAchae";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("0.2.118");  // one version for the whole K-FPANO mod (client and server); bump on every change
+    public SemanticVersioning.Version Version { get; init; } = new("0.2.119");  // one version for the whole K-FPANO mod (client and server); bump on every change
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.6");
     public bool HasPrepatcher { get; init; }
     public List<string>? Incompatibilities { get; init; }
@@ -48,6 +48,8 @@ public class FpanoMod(
 {
     const string Head = "5a341c4086f77401f2541505", SlotProto = "55d30c4c4bdc2db4468b457e";
     int _slotCounter;
+    internal static readonly Dictionary<MongoId, List<(string Slot, MongoId Light)>> BuiltIn = new();   // rails -> their own lights
+    internal static readonly HashSet<MongoId> Lights = [];
     string _slotPrefix = "";
 
     public Task OnLoadAsync(CancellationToken cancellationToken)
@@ -111,13 +113,26 @@ public class FpanoMod(
                     slots.Add(Slot("mod_equipment_000", new JsonArray())); // what the rails push out of the helmet's slot (filled below)
                     slots.Add(Slot("mod_mount_000", Strs(db["railAdapters"])));
                     slots.Add(Slot("mod_mount_001", Strs(db["railAdapters"])));
-                    // the RAILINK lights (user: "做成 2"): two front light slots, two rear strobe slots
-                    foreach (var (slotName, lightKinds) in db["railLights"]!.AsObject())
-                        slots.Add(Slot(slotName, Ids(lightKinds!.AsArray().SelectMany(lk => made.GetValueOrDefault(lk!.GetValue<string>()) ?? []))));
+                    // The lights are part of the rails since 0.2.119 (user: "是变成一个物品"): kept as the game keeps an armour's
+                    // built-in inserts, in locked slots that hold one thing. The client does not show those slots.
+                    var own = BuiltIn[new MongoId(id)] = [];
+                    foreach (var (slotName, lightKind) in db["railLights"]!.AsObject())
+                    {
+                        string light = entries.First(x => x["kind"]!.GetValue<string>() == lightKind!.GetValue<string>() && x["colour"]!.GetValue<string>() == colour)["id"]!.GetValue<string>();
+                        var slot = Slot(slotName, new JsonArray(light));
+                        var filter = slot["_props"]!["filters"]![0]!.AsObject();
+                        filter["Plate"] = light; filter["locked"] = true;
+                        slot["_required"] = true;
+                        slots.Add(slot);
+                        own.Add((slotName, new MongoId(light)));
+                        Lights.Add(new MongoId(light));
+                    }
+                    props["CanSellOnRagfair"] = false;   // an offer the server makes up would come without the lights
                     props["ConflictingItems"] = Ids(otherNvgs);
                     break;
                 case "hl2a": case "mpls": case "strobe":
                     props["ModesCount"] = k["modes"]!.GetValue<int>();   // mode_001..mode_00N in the prefab
+                    props["CanSellOnRagfair"] = false; props["RaidModdable"] = false; props["ExaminedByDefault"] = true;
                     break;
                 case "goggle":
                     // White phosphor, the same blue-white as the K-ENVG-B goggle (measured from the look the user picked).
@@ -133,7 +148,7 @@ public class FpanoMod(
                 loc[lang] = new JsonObject { ["name"] = $"{a[0]!.GetValue<string>()} ({c})", ["shortName"] = a[1]!.GetValue<string>(), ["description"] = a[2]!.GetValue<string>() };
             }
             if (Create(node, loc, options, k["handbook"]!.GetValue<string>(), k["price"]!.GetValue<double>(), id) is not MongoId newId) continue;
-            AddListing(newId, new MongoId(e["assort"]!.GetValue<string>()), db["trader"]!.GetValue<string>(), db["currency"]!.GetValue<string>(),
+            if (k["builtIn"] is null) AddListing(newId, new MongoId(e["assort"]!.GetValue<string>()), db["trader"]!.GetValue<string>(), db["currency"]!.GetValue<string>(),
                        k["usd"]!.GetValue<double>(), k["loyalty"]!.GetValue<int>());
             created++;
         }
@@ -280,6 +295,10 @@ public class FpanoMod(
             Id = assortId, Template = item, ParentId = "hideout", SlotId = "hideout",
             Upd = new Upd { UnlimitedCount = true, StackObjectsCount = 999999, BuyRestrictionMax = 4, BuyRestrictionCurrent = 0 }
         });
+        int part = 0;
+        if (BuiltIn.TryGetValue(item, out var own))
+            foreach (var (slot, light) in own)
+                trader.Assort.Items.Add(new Item { Id = new MongoId(assortId.ToString()[..^3] + (0x800 + Convert.ToInt32(assortId.ToString()[^2..], 16) * 8 + part++).ToString("x3")), Template = light, ParentId = assortId.ToString(), SlotId = slot });
         trader.Assort.BarterScheme[assortId] = [[new BarterScheme { Count = price, Template = new MongoId(currency) }]];
         trader.Assort.LoyalLevelItems[assortId] = loyalty;
     }

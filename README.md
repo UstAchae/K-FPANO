@@ -17,19 +17,14 @@ This is a test version: the mod is still being tested in game, and things may ch
 | 物品 | 用途 | 价格 / 信任等级 |
 |---|---|---|
 | **F-PANO** | 四筒全景夜视仪（97 度视场，白磷），右内侧镜筒叠加热像，带数字罗盘和 I2 增益显示 | $2600，LL4 |
-| **RAILINK** | 头盔供电导轨，电池内置。F-PANO 只有装在带 RAILINK 的头盔上才有电 | $830，LL3 |
-| **SureFire HL2-A** | 头灯：红外弱、红外强、白光弱、白光强 | $380，LL2 |
-| **Princeton Tec MPLS** | 小型灯：红光、白光 | $160，LL1 |
-| **HEL-STAR 频闪灯** | 头顶频闪识别灯：红外 / 可见光，弱 / 强 | $500，LL2 |
+| **RAILINK** | 头盔供电导轨，电池和四盏灯都是自带的，合成一个物品：左前 MPLS（红光、白光），右前 HL2-A（红外弱、红外强、白光弱、白光强），后部左右各一个 HEL-STAR 频闪灯（红外 / 可见光，弱 / 强）。F-PANO 只有装在带 RAILINK 的头盔上才有电 | $2370，LL3 |
 
 ### 能装在哪里
 
 - **F-PANO** 能装在 9 种外形、共 13 顶头盔的夜视仪槽上（FAST MT、TC-2001/2002、TC 800、AirFrame、凯门鳄、EXFIL、Tor-2 等带 ARC 导轨的头盔），也能装在 RAILINK 自己的夜视仪槽上。
 - **RAILINK** 装在这些头盔的耳机槽上（没有耳机槽的头盔会多出一个 RAILINK 槽）。装上后头盔原来的导轨会隐藏。RAILINK 上有：
   - 耳机槽：RAC、ComTac V、ComTac VI，耳机会卡在 RAILINK 的导轨上；
-  - 左右各一个 ARC 卡座：PRA、SCRA；
-  - 左右各一个前灯槽：HL2-A、MPLS；
-  - 左右各一个频闪灯槽：HEL-STAR。
+  - 左右各一个 ARC 卡座：PRA、SCRA。
 - **供电**：F-PANO 只有在带 RAILINK 的头盔上才有电。没电时可以翻下，但没有画面、不接电源线，物品图标右下角的灯不亮；有电时灯是绿色的。
 
 ### 冲突规则

@@ -32,7 +32,7 @@
    "clone": "5a398b75c4a282000a51a266",
    "handbook": "5b5f755f86f77447ec5d770e",
    "price": 83000,
-   "usd": 830,
+   "usd": 2370,
    "loyalty": 3,
    "weight": 0.6,
    "width": 2,
@@ -41,12 +41,12 @@
     "en": [
      "Ops-Core RAILINK powered rails with Battery Pack+",
      "RAILINK",
-     "Ops-Core ARC rails with the RAILINK Battery Pack+ (six AA lithium cells) on the back of the helmet; they carry power and data to the devices on the rails. They take the place of the helmet's own rails and headset mount: a helmet headset, the F-PANO goggle, two ARC rail adapters, two front lights (SureFire HL2-A, Princeton Tec MPLS) and two HEL-STAR strobes fit on them. With the rails on, the helmet takes no other night vision device; the F-PANO gets its power from them."
+     "Ops-Core ARC rails with the RAILINK Battery Pack+ (six AA lithium cells) on the back of the helmet; they carry power and data to the devices on the rails. They take the place of the helmet's own rails and headset mount: a helmet headset, the F-PANO goggle and two ARC rail adapters fit on them. The lights are built in: a Princeton Tec MPLS on the front left (red, white), a SureFire HL2-A on the front right (infrared low / high, white low / high) and a HEL-STAR strobe on each side at the back (infrared dim / bright, visible dim / bright). H: all lights on / off; Ctrl+Left / Ctrl+Right: next mode of the left / right front light; Ctrl+H: next mode of the strobes. With the rails on, the helmet takes no other night vision device; the F-PANO gets its power from them."
     ],
     "ch": [
      "Ops-Core RAILINK 供电导轨（带 Battery Pack+ 电池盒）",
      "RAILINK",
-     "Ops-Core ARC 导轨，后部带 RAILINK Battery Pack+ 电池盒（6 节 AA 锂电池），沿导轨为上面的设备供电、传输数据。它取代头盔自带的导轨和耳机座：上面可以装头盔耳机、F-PANO 夜视仪、两个 ARC 导轨转接座、前部两盏灯（SureFire HL2-A、Princeton Tec MPLS）和后部两个 HEL-STAR 频闪灯。装上导轨后，头盔不能再装其他夜视仪；F-PANO 由它供电。"
+     "Ops-Core ARC 导轨，后部带 RAILINK Battery Pack+ 电池盒（6 节 AA 锂电池），沿导轨为上面的设备供电、传输数据。它取代头盔自带的导轨和耳机座：上面可以装头盔耳机、F-PANO 夜视仪和两个 ARC 导轨转接座。灯是自带的：左前 Princeton Tec MPLS（红光、白光），右前 SureFire HL2-A（红外弱、红外强、白光弱、白光强），后部左右各一个 HEL-STAR 频闪灯（红外弱、红外强、可见光弱、可见光强）。H：开关全部灯；Ctrl+← / Ctrl+→：切换左 / 右前灯的模式；Ctrl+H：切换频闪灯的模式。装上导轨后，头盔不能再装其他夜视仪；F-PANO 由它供电。"
     ]
    }
   },
@@ -71,10 +71,8 @@
   },
   "hl2a": {
    "clone": "57d17c5e2459775a5c57d17d",
-   "handbook": "5b5f73ab86f774094242f195",
+   "handbook": "6564b96a189fe36f356d177c",
    "price": 38000,
-   "usd": 380,
-   "loyalty": 2,
    "weight": 0.1,
    "width": 1,
    "height": 1,
@@ -83,21 +81,20 @@
     "en": [
      "SureFire HL2-A helmet light",
      "HL2-A",
-     "A SureFire helmet light for the Ops-Core RAILINK rails, powered by their Battery Pack+. Modes: infrared low, infrared high (seen only through night vision), white low, white high. Turn on with the head light key; switch its modes with Ctrl+Left (left side) or Ctrl+Right (right side)."
+     "The SureFire helmet light built into the Ops-Core RAILINK rails (front right). Modes: infrared low, infrared high (seen only through night vision), white low, white high; Ctrl+Right switches them."
     ],
     "ch": [
      "SureFire HL2-A 头盔灯",
      "HL2-A",
-     "装在 Ops-Core RAILINK 导轨上的 SureFire 头盔灯，由导轨的电池盒供电。模式：红外弱光、红外强光（只有夜视仪能看到）、白光弱光、白光强光。用头灯按键打开；装在左边用 Ctrl+← 切换模式，装在右边用 Ctrl+→。"
+     "Ops-Core RAILINK 导轨自带的 SureFire 头盔灯（右前）。模式：红外弱光、红外强光（只有夜视仪能看到）、白光弱光、白光强光，用 Ctrl+→ 切换。"
     ]
-   }
+   },
+   "builtIn": true
   },
   "mpls": {
    "clone": "57d17c5e2459775a5c57d17d",
-   "handbook": "5b5f73ab86f774094242f195",
+   "handbook": "6564b96a189fe36f356d177c",
    "price": 16000,
-   "usd": 160,
-   "loyalty": 1,
    "weight": 0.03,
    "width": 1,
    "height": 1,
@@ -106,21 +103,20 @@
     "en": [
      "Princeton Tec MPLS helmet light",
      "MPLS",
-     "A small Princeton Tec Modular Personal Lighting System light on a gooseneck, for the Ops-Core RAILINK rails, for close work. Modes: red, white. Turn on with the head light key; switch its modes with Ctrl+Left (left side) or Ctrl+Right (right side)."
+     "The small Princeton Tec light on a gooseneck built into the Ops-Core RAILINK rails (front left), for close work. Modes: red, white; Ctrl+Left switches them."
     ],
     "ch": [
      "Princeton Tec MPLS 头盔灯",
      "MPLS",
-     "装在 Ops-Core RAILINK 导轨上的 Princeton Tec 鹅颈小灯，用于近距离照明。模式：红光、白光。用头灯按键打开；装在左边用 Ctrl+← 切换模式，装在右边用 Ctrl+→。"
+     "Ops-Core RAILINK 导轨自带的 Princeton Tec 鹅颈小灯（左前），用于近距离照明。模式：红光、白光，用 Ctrl+← 切换。"
     ]
-   }
+   },
+   "builtIn": true
   },
   "strobe": {
    "clone": "57d17c5e2459775a5c57d17d",
-   "handbook": "5b5f73ab86f774094242f195",
+   "handbook": "6564b96a189fe36f356d177c",
    "price": 50000,
-   "usd": 500,
-   "loyalty": 2,
    "weight": 0.03,
    "width": 1,
    "height": 1,
@@ -136,7 +132,8 @@
      "导轨频闪",
      "HEL-STAR 专为 Ops-Core RAILINK 导轨做的频闪灯，头盔后部左右各装一个；自身不带电池，用 RAILINK 的电池盒供电。两侧的频闪灯同步闪烁，约每秒一次。模式：红外弱、红外强（只有夜视仪能看到）、可见光弱、可见光强；用 Ctrl+H 切换模式。"
     ]
-   }
+   },
+   "builtIn": true
   }
  },
  "colours": {
@@ -238,19 +235,9 @@
   "68a9b5a5863d2a71fa0494a6"
  ],
  "railLights": {
-  "mod_flashlight_000": [
-   "hl2a",
-   "mpls"
-  ],
-  "mod_flashlight_001": [
-   "hl2a",
-   "mpls"
-  ],
-  "mod_tactical_000": [
-   "strobe"
-  ],
-  "mod_tactical_001": [
-   "strobe"
-  ]
+  "mod_flashlight_000": "mpls",
+  "mod_flashlight_001": "hl2a",
+  "mod_tactical_000": "strobe",
+  "mod_tactical_001": "strobe"
  }
 }

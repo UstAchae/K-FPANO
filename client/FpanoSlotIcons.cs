@@ -4,6 +4,7 @@ using System.Reflection;
 using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
+using EFT.UI.WeaponModding;
 using HarmonyLib;
 using UnityEngine;
 
@@ -12,6 +13,7 @@ namespace EnvgFusion;
 // The helmets' new rails slot ("mod_equipment_railink") is a slot the game has no picture for: ModSlotView.Show finds
 // no "Slots/<name>" sprite and leaves the slot's back white. Our own silhouette (item/ui/slot_<name>.png, built into
 // this DLL) is put there instead, once Show has run. Made once, kept.
+// The rails' own lights sit in locked slots (server, BuiltIn): those are not shown, the rails are one item.
 internal static class FpanoSlotIcons
 {
     private static readonly string[] Names = { "mod_equipment_railink" };
@@ -25,10 +27,24 @@ internal static class FpanoSlotIcons
             harmony.Patch(show, postfix: new HarmonyMethod(typeof(FpanoSlotIcons), nameof(AfterShow)));
         else
             EnvgFusionPlugin.Log?.LogWarning("F-PANO: ModSlotView.Show not found; the rails slot keeps the game's blank picture");
+        MethodInfo? modding = AccessTools.GetDeclaredMethods(typeof(ModdingScreenSlotView)).Find(m => m.Name == "Show");
+        if (modding != null)
+            harmony.Patch(modding, postfix: new HarmonyMethod(typeof(FpanoSlotIcons), nameof(AfterModdingShow)));
+    }
+
+    private static void AfterModdingShow(ModdingScreenSlotView __instance, Slot slot)
+    {
+        if (slot != null && slot.Locked && FpanoRailink.IsRails(slot.ParentItem))
+            __instance.gameObject.SetActive(false);
     }
 
     private static void AfterShow(ModSlotView __instance, Slot slot)
     {
+        if (slot != null && slot.Locked && FpanoRailink.IsRails(slot.ParentItem))
+        {
+            __instance.gameObject.SetActive(false);
+            return;
+        }
         if (slot == null || slot.Name != Names[0])
             return;
         Sprite? sprite = SpriteFor(slot.Name);
