@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.115";
+    public const string Version = "0.2.116";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -177,8 +177,9 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
             // ↑ ↓: the tubes' gain, smoothly: a tap nudges it, held it runs (dark to full in GainFullTravel)
             if (I2Level != null)
             {
-                bool up = GainUp != null && GainUp.Value.IsPressed(), down = GainDown != null && GainDown.Value.IsPressed();
-                bool tapUp = GainUp != null && GainUp.Value.IsDown(), tapDown = GainDown != null && GainDown.Value.IsDown();
+                bool mine = !ClipOnLink.TakesArrows;   // aiming through a night-vision clip-on: the arrows turn its knob, not ours
+                bool up = mine && GainUp != null && GainUp.Value.IsPressed(), down = mine && GainDown != null && GainDown.Value.IsPressed();
+                bool tapUp = mine && GainUp != null && GainUp.Value.IsDown(), tapDown = mine && GainDown != null && GainDown.Value.IsDown();
                 float change = (tapUp ? 0.03f : 0f) - (tapDown ? 0.03f : 0f) + ((up ? 1f : 0f) - (down ? 1f : 0f)) * Time.unscaledDeltaTime / GainFullTravel;
                 if (up || down || tapUp || tapDown)
                 {
