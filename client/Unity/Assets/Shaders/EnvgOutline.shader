@@ -207,6 +207,11 @@ Shader "Justachae/FPANO/Outline"
     float4 _EnvgRpTan;   // xy: tan of half the field of view now (x, y), zw: last frame's
     float4 _EnvgRpOn;    // x: 1 when the camera's own following is set (the preview: the game's vectors only)
     sampler2D _EnvgRpMotion, _EnvgRpBody;
+    // For the averages over one surface: a person and the ground they stand on are as far off as each other at the feet, and
+    // the ground there took in the legs' heat: a ring about the feet, an arch between the legs, going with every step (the
+    // user's video, 2026-12-21). So a person counts among a person's own points only, all else among all else.
+    float personHere(float2 cuv) { return tex2Dlod(_EnvgRpBody, float4(cuv, 0, 0)).g; }
+    float alike(float2 cuv, float who) { return saturate(1.0 - 2.0 * abs(personHere(cuv) - who)); }
     // (predicted: this point's distance from last frame's camera, for the still world; 0 for people, who move)
     float2 previousUvAt(float2 cuv, out float predicted)
     {
@@ -1228,6 +1233,7 @@ Shader "Justachae/FPANO/Outline"
                 float k = -0.5 / max(_EnvgWide.x * _EnvgWide.x, 1e-4);
                 float d0 = tex2Dlod(_EnvgDepth, float4(i.uv, 0, 0)).r;
                 float tol = 0.04 * d0 + 0.05;
+                float who = personHere(i.uv);
                 float4 s = tex2Dlod(_EnvgWideOwn, float4(i.uv, 0, 0));
                 float total = 1.0;
                 int r = (int)_EnvgWide.y;
@@ -1236,8 +1242,8 @@ Shader "Justachae/FPANO/Outline"
                     float wa = exp(k * n * n), wb = exp(k * (n + 1) * (n + 1));
                     float w = wa + wb;
                     float2 o = _EnvgWide.zw * ((n * wa + (n + 1) * wb) / w);
-                    float a = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv + o, 0, 0)).r - d0) / tol);
-                    float b = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv - o, 0, 0)).r - d0) / tol);
+                    float a = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv + o, 0, 0)).r - d0) / tol) * alike(i.uv + o, who);
+                    float b = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv - o, 0, 0)).r - d0) / tol) * alike(i.uv - o, who);
                     s += tex2Dlod(_MainTex, float4(i.uv + o, 0, 0)) * a + tex2Dlod(_MainTex, float4(i.uv - o, 0, 0)) * b;
                     total += a + b;
                 }
@@ -1542,6 +1548,7 @@ Shader "Justachae/FPANO/Outline"
                 const float w[5] = { 0.2270, 0.1945, 0.1216, 0.0540, 0.0162 };
                 float d0 = tex2D(_EnvgDepth, i.uv).r;
                 float tol = 0.04 * d0 + 0.05;
+                float who = personHere(i.uv);
                 float4 s = tex2D(_MainTex, i.uv) * w[0];
                 float total = w[0];
                 [unroll] for (int n = 1; n < 5; n++)
@@ -1550,7 +1557,7 @@ Shader "Justachae/FPANO/Outline"
                     {
                         float2 uv = i.uv + _EnvgBlur.xy * n * side;
                         float d = tex2D(_EnvgDepth, uv).r;
-                        float k = w[n] * saturate(1.0 - abs(d - d0) / tol);
+                        float k = w[n] * saturate(1.0 - abs(d - d0) / tol) * alike(uv, who);
                         s += tex2D(_MainTex, uv) * k;
                         total += k;
                     }
@@ -1651,6 +1658,7 @@ Shader "Justachae/FPANO/Outline"
                 float k = -0.5 / max(_EnvgWide.x * _EnvgWide.x, 1e-4);
                 float d0 = tex2D(_EnvgDepth, i.uv).r;
                 float tol = 0.04 * d0 + 0.05;
+                float who = personHere(i.uv);
                 float4 s = tex2D(_MainTex, i.uv);
                 float total = 1.0;
                 int r = (int)_EnvgWide.y;
@@ -1661,8 +1669,8 @@ Shader "Justachae/FPANO/Outline"
                     float wa = exp(k * n * n), wb = exp(k * (n + 1) * (n + 1));
                     float w = wa + wb;
                     float2 o = _EnvgWide.zw * ((n * wa + (n + 1) * wb) / w);
-                    float a = w * saturate(1.0 - abs(tex2D(_EnvgDepth, i.uv + o).r - d0) / tol);
-                    float b = w * saturate(1.0 - abs(tex2D(_EnvgDepth, i.uv - o).r - d0) / tol);
+                    float a = w * saturate(1.0 - abs(tex2D(_EnvgDepth, i.uv + o).r - d0) / tol) * alike(i.uv + o, who);
+                    float b = w * saturate(1.0 - abs(tex2D(_EnvgDepth, i.uv - o).r - d0) / tol) * alike(i.uv - o, who);
                     s += tex2D(_MainTex, i.uv + o) * a + tex2D(_MainTex, i.uv - o) * b;
                     total += a + b;
                 }
@@ -1869,6 +1877,7 @@ Shader "Justachae/FPANO/Outline"
                 float k = -0.5 / max(_EnvgWide.x * _EnvgWide.x, 1e-4);
                 float d0 = tex2Dlod(_EnvgDepthHalf, float4(i.uv, 0, 0)).r;
                 float tol = 0.04 * d0 + 0.05;
+                float who = personHere(i.uv);
                 float4 s = tex2Dlod(_MainTex, float4(i.uv, 0, 0));
                 float total = 1.0;
                 int r = (int)_EnvgWide.y;
@@ -1877,8 +1886,8 @@ Shader "Justachae/FPANO/Outline"
                     float wa = exp(k * n * n), wb = exp(k * (n + 1) * (n + 1));
                     float w = wa + wb;
                     float2 o = _EnvgWide.zw * ((n * wa + (n + 1) * wb) / w);
-                    float a = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv + o, 0, 0)).r - d0) / tol);
-                    float b = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv - o, 0, 0)).r - d0) / tol);
+                    float a = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv + o, 0, 0)).r - d0) / tol) * alike(i.uv + o, who);
+                    float b = w * saturate(1.0 - abs(tex2Dlod(_EnvgDepthHalf, float4(i.uv - o, 0, 0)).r - d0) / tol) * alike(i.uv - o, who);
                     s += tex2Dlod(_MainTex, float4(i.uv + o, 0, 0)) * a + tex2Dlod(_MainTex, float4(i.uv - o, 0, 0)) * b;
                     total += a + b;
                 }

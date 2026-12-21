@@ -61,6 +61,44 @@ internal static class EnvgUpscaler
             _remake = true;
     }
 
+    // Where people were, last frame and this one (EnvgUpscale.shader, pass 3): the place someone has just left starts anew.
+    private static readonly RenderTexture?[] _was = new RenderTexture?[2];
+    private static int _wasNow;
+    private static readonly int WasId = UnityEngine.Shader.PropertyToID("_EnvgUpWas"), NowId = UnityEngine.Shader.PropertyToID("_EnvgUpNow"),
+        SizeId = UnityEngine.Shader.PropertyToID("_EnvgUpSize");
+
+    private static void People(CommandBuffer cb, Material material, RenderTexture heat)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            RenderTexture? t = _was[i];
+            if (t != null && t.width == heat.width && t.height == heat.height)
+                continue;
+            Free(t);
+            t = new RenderTexture(heat.width, heat.height, 0, RenderTextureFormat.RGHalf, RenderTextureReadWrite.Linear)
+            {
+                name = "Justachae people were here", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave,
+            };
+            t.Create();
+            _was[i] = t;
+        }
+        RenderTexture before = _was[_wasNow]!;
+        _wasNow = 1 - _wasNow;
+        RenderTexture now = _was[_wasNow]!;
+        cb.SetGlobalVector(SizeId, new Vector4(1f / heat.width, 1f / heat.height, 0f, 0f));
+        cb.SetGlobalTexture(WasId, before);
+        cb.Blit(heat, now, material, 3);
+        cb.SetGlobalTexture(NowId, now);
+    }
+
+    private static void Free(RenderTexture? t)
+    {
+        if (t == null)
+            return;
+        t.Release();
+        Object.DestroyImmediate(t);
+    }
+
     private static bool _fsr;
     private static SSAAPropagator? _programs;
     private static SSAAImpl? _programsOf;
@@ -157,6 +195,7 @@ internal static class EnvgUpscaler
                 return;
             cb.SetGlobalTexture(RawId, heat);
             cb.SetGlobalVector(RangeId, new Vector4(range.x, range.y, anew ? 1f : 0f, 1f));
+            People(cb, material, heat);
             EnvgFsr.Draw(cb, material, heat, result, Jitter, anew);
             if (!_notedFsr)
             {
@@ -188,6 +227,7 @@ internal static class EnvgUpscaler
         _dlss.Quality = Ratio >= 2.6f ? 3 : Ratio >= 1.85f ? 0 : Ratio >= 1.6f ? 1 : 2;
         cb.SetGlobalTexture(RawId, heat);
         cb.SetGlobalVector(RangeId, new Vector4(range.x, range.y, anew ? 1f : 0f, 0f));
+        People(cb, _material, heat);
         _dlss.CopyDepthMotion(heat, result, DLSSWrapper.DEPTH_COPY_MODE.NO_MODIFICATION, cb);
         _dlss.OnRenderImage(heat, result, false, Jitter, cb);
         if (!_noted)
@@ -207,6 +247,11 @@ internal static class EnvgUpscaler
         _dlss = null;
         _inW = 0;
         _remake = false;
+        for (int i = 0; i < 2; i++)
+        {
+            Free(_was[i]);
+            _was[i] = null;
+        }
         if (_material != null)
             Object.Destroy(_material);
         _material = null;
