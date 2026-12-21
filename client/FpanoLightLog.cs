@@ -1,6 +1,7 @@
 using System.Text;
 using Comfort.Common;
 using EFT;
+using EFT.CameraControl;
 using EFT.InputSystem;
 using EFT.InventoryLogic;
 using HarmonyLib;
