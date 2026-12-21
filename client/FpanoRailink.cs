@@ -805,7 +805,7 @@ internal static class FpanoRailink
                 // a headset into the rails' headset slot: the rails placed again (on bare rails they take the fit of the
                 // headset's own helmet), its node at the headset's own place
                 var into = item.CurrentAddress?.Container;
-                if (into != null && into.ID == "mod_equipment" && IsRails(into.ParentItem) && __instance.Bone != null)
+                if (into != null && (into.ID == "mod_equipment" || into.ID == GearSlot) && IsRails(into.ParentItem) && __instance.Bone != null)
                 {
                     Transform? railsRoot = RailsRootAbove(__instance.Bone);
                     if (railsRoot != null)
@@ -1095,6 +1095,13 @@ internal static class FpanoRailink
         }
     }
 
+    // What the rails push out of the EXFIL's headset slot (its ear covers, WTT's mandibles for it: no other rail helmet's
+    // slot held anything else) goes in the rails' own GearSlot. On the helmet that node is where the helmet's slot is. On
+    // bare rails (an icon, the inspect window) the rails' root is the goggle's root frame, not that slot's, so there the
+    // node goes where the EXFIL's slot stands in that frame - the EXFIL ComTac's onRails, the same slot - and the rails are
+    // fitted as on the EXFIL. (Left at the prefab's place the mandible stood apart from the rails; the user's, 2026-12-21.)
+    private const string GearSlot = "mod_equipment_000", GearAs = "66b5f69ea7f72d197e70bcdb";
+
     private static readonly List<Transform> _parts = new List<Transform>();
     private static void FitRails(Transform rails, EFT.InventoryLogic.Item railsItem)
     {
@@ -1108,12 +1115,30 @@ internal static class FpanoRailink
         Transform? helmetNvg = helmetRoot != null ? Deep(helmetRoot, "mod_nvg", rails) : null;
         bool known = false;
         Fit fit = default;
-        EFT.InventoryLogic.Item? headset = null;
+        EFT.InventoryLogic.Item? headset = null, gear = null;
         if (railsItem is EFT.InventoryLogic.CompoundItem withSlots && withSlots.Slots != null)
             foreach (EFT.InventoryLogic.Slot slot in withSlots.Slots)
+            {
                 if (slot != null && slot.ID == "mod_equipment")
                     headset = slot.ContainedItem;
-        string headsetId = headset != null ? headset.TemplateId.ToString() : "";
+                else if (slot != null && slot.ID == GearSlot)
+                    gear = slot.ContainedItem;
+            }
+        string headsetId = headset != null ? headset.TemplateId.ToString() : gear != null ? GearAs : "";
+        Transform? gearNode = rails.Find(GearSlot);
+        if (gearNode != null)
+        {
+            Remember(gearNode);
+            if (helmetNvg == null && gear != null && headset == null && Headsets() != null && _onRails.TryGetValue(GearAs, out Pose gearPlace))
+            {
+                gearNode.localPosition = gearPlace.P;
+                gearNode.localRotation = gearPlace.R;
+                if (_logged.Add("gear/" + gear.TemplateId))
+                    EnvgFusionPlugin.Log?.LogInfo("F-PANO RAILINK: bare rails with " + gear.TemplateId + ": placed as on the EXFIL");
+            }
+            else
+                Restore(gearNode);
+        }
         if (helmetNvg == null && headsetId.Length > 0 && Headsets() != null && _onRailsFit.TryGetValue(headsetId, out string fitOf) && Fits().TryGetValue(fitOf, out fit))
         {
             // bare rails with a headset: fitted as on the headset's own helmet (in the rails' root frame, which is the
