@@ -64,7 +64,6 @@ internal static class FpanoLights
         }
     }
 
-    internal static bool Busy(Player player) => Animating(player);
     private static float _busySince = -1f;
     private static Player? _busyOf;
 
@@ -82,7 +81,7 @@ internal static class FpanoLights
             {
                 Animating(player) = false;
                 _busySince = -1f;
-                FpanoLightLog.Write("REPAIRED: the head lights' busy mark was left on");
+                EnvgFusionPlugin.Log?.LogInfo("F-PANO RAILINK: the head lights' busy mark was left on; taken off");
             }
         }
         else
@@ -96,7 +95,7 @@ internal static class FpanoLights
         if (!any && player.PlayerBones.Head.Original.GetComponentInChildren<TacticalComboVisualController>(true) != null)
         {
             player.OnHelmetViewChange(null);
-            FpanoLightLog.Write("REPAIRED: the head lights were not known; taken again");
+            EnvgFusionPlugin.Log?.LogInfo("F-PANO RAILINK: the game did not know the head's lights; taken again");
         }
     }
 
@@ -124,7 +123,6 @@ internal static class FpanoLights
     // once a frame, from the plugin's Update: the two side keys
     internal static void Update()
     {
-        FpanoLightLog.Update();
         var left = EnvgFusionPlugin.LeftLight;
         var right = EnvgFusionPlugin.RightLight;
         bool l = left != null && left.Value.IsDown(), r = right != null && right.Value.IsDown();

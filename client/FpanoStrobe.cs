@@ -8,7 +8,7 @@ namespace EnvgFusion;
 // renderers on would leave it lit. The material and quad are made once; each light keeps its own property block.
 internal static class FpanoGlow
 {
-    internal struct Look { public bool Ir; public Color Colour; public float Size; public Vector4 Shape; public float Forward; }
+    internal struct Look { public bool Ir; public Color Colour; public float Size; public Vector4 Shape; public float Forward, Least, Far; }
 
     private static Material? _material;
     private static Mesh? _quad;
@@ -46,7 +46,13 @@ internal static class FpanoGlow
         block.SetColor(ColorId, look.Colour);
         block.SetFloat(SizeId, look.Size);
         block.SetVector(ShapeId, look.Shape);
-        block.SetVector(DirId, new Vector4(look.Forward, 0f, 0f, 0f));
+        block.SetVector(DirId, new Vector4(look.Forward, look.Least, look.Far, 0f));
+    }
+
+    internal static void DrawAt(Matrix4x4 at, int layer, MaterialPropertyBlock block)
+    {
+        if (_material != null && _quad != null)
+            Graphics.DrawMesh(_quad, at, _material, layer, null, 0, block, false, false, false);
     }
 
     internal static void Draw(Transform lens, MaterialPropertyBlock block)
@@ -63,12 +69,10 @@ internal static class FpanoGlow
             return;
         if (EyepieceLink.DrawIr(_quad, lens.localToWorldMatrix, _material, block))
         {
-            FpanoLightLog.IrInTubes++;
             return;
         }
         if (NightVisionOn())
         {
-            FpanoLightLog.IrDraws++;
             Graphics.DrawMesh(_quad, lens.localToWorldMatrix, _material, lens.gameObject.layer, null, 0, block, false, false, false);
         }
     }
@@ -133,15 +137,17 @@ internal sealed class FpanoStrobe : MonoBehaviour
     {
         new FpanoGlow.Look { Ir = true, Colour = Color.white * 0.4f, Size = 0.04f, Shape = new Vector4(0.15f, 0.35f, 0.5f, 0.015f) },
         new FpanoGlow.Look { Ir = true, Colour = Color.white * 0.8f, Size = 0.07f, Shape = new Vector4(0.15f, 0.40f, 0.7f, 0.015f) },
-        // (the visible modes: no glow of this kind, the dome itself lit, below)
-        new FpanoGlow.Look { Ir = false },
-        new FpanoGlow.Look { Ir = false },
+        // the visible modes: the dome itself lit (below), and the flash as the eye sees it from afar, a bright point that
+        // does not shrink with the distance (the user, 2026-12-21: "太弱了，不符合实物，队友根本什么都看不到"; the maker: white
+        // flash seen from three miles by night). No bigger than the dome close by: not the large halo of 0.2.18
+        new FpanoGlow.Look { Ir = false, Colour = new Color(1f, 0.95f, 0.85f) * 2f, Size = 0.014f, Shape = new Vector4(0.35f, 0.6f, 0f, 0f), Least = 0.003f, Far = 150f },
+        new FpanoGlow.Look { Ir = false, Colour = new Color(1f, 0.95f, 0.85f) * 4f, Size = 0.018f, Shape = new Vector4(0.35f, 0.6f, 0f, 0f), Least = 0.0038f, Far = 300f },
     };
     // the visible modes: the clear dome lit from inside, warm white (the user's daylight video), dim and bright
-    private static readonly Color[] DomeLight = { Color.clear, Color.clear, new Color(1f, 0.93f, 0.75f) * 0.25f, new Color(1f, 0.93f, 0.75f) * 0.6f };
+    private static readonly Color[] DomeLight = { Color.clear, Color.clear, new Color(1f, 0.93f, 0.8f) * 0.8f, new Color(1f, 0.93f, 0.8f) * 2f };
     private static Material? _domeMaterial;
     private static bool _domeTried;
-    private static readonly int DomeColorId = Shader.PropertyToID("_Color");
+    private static readonly int DomeColorId = Shader.PropertyToID("_Color"), DomeLensId = Shader.PropertyToID("_Lens");
 
     private Light[] _lights = new Light[0];
     private GameObject?[] _modes = new GameObject?[0];
@@ -154,11 +160,6 @@ internal sealed class FpanoStrobe : MonoBehaviour
     private Mesh? _domeMesh;
     private MaterialPropertyBlock? _domeBlock;
     private int _domeMode = -1;
-
-    // (measuring, FpanoLightLog)
-    internal string Describe(EFT.InventoryLogic.LightComponent? shown) =>
-        " (strobe: " + (isActiveAndEnabled ? "runs" : "DOES NOT RUN") + ", " + (_state == null ? "no state" : ReferenceEquals(_state, shown) ? "its own state" : "ANOTHER ITEM'S STATE on " + _state.IsActive + " mode " + _state.SelectedMode)
-        + ", dome " + (_domeBlock != null) + ", glow " + (_block != null) + ", layer " + gameObject.layer + ")";
 
     private static Material? DomeMaterial()
     {
@@ -238,11 +239,25 @@ internal sealed class FpanoStrobe : MonoBehaviour
                 _domeMode = mode;
                 _domeBlock.SetColor(DomeColorId, DomeLight[mode]);
             }
+            Vector3 diode = _dome.TransformPoint(_domeMesh.bounds.center);
+            _domeBlock.SetVector(DomeLensId, new Vector4(diode.x, diode.y, diode.z, 0.009f));
             int layer = _dome.gameObject.layer;
             Matrix4x4 at = _dome.localToWorldMatrix;
             for (int sub = 0; sub < _domeMesh.subMeshCount; sub++)
                 Graphics.DrawMesh(_domeMesh, at, _domeMaterial, layer, null, sub, _domeBlock, false, false, false);
-            FpanoLightLog.DomeDraws++;
+            if (_block != null && _lens != null)
+            {
+                if (mode != _blockMode)
+                {
+                    _blockMode = mode;
+                    FpanoGlow.Set(_block, Looks[mode]);
+                }
+                // over the middle of the dome, just out of the housing
+                Vector3 from = diode + _lens.forward * 0.012f;
+                Matrix4x4 glow = _lens.localToWorldMatrix;
+                glow.SetColumn(3, new Vector4(from.x, from.y, from.z, 1f));
+                FpanoGlow.DrawAt(glow, layer, _block);
+            }
             return;
         }
         if (_block == null || _lens == null)
