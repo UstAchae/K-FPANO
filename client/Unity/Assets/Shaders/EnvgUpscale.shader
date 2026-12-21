@@ -8,6 +8,7 @@ Shader "Hidden/Justachae/EnvgUpscale"
     #include "UnityCG.cginc"
     sampler2D _MainTex;
     float4 _EnvgUpRange;   // x: the display's lowest temperature (C/100), y: 1 / its span, z: 1 to start anew, w: 1 for FSR
+    float4 _EnvgUpEnds;    // x, y: the coldest and the hottest there can be (C/100)
     struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
     // the wrapper's quad, its uv 0 on the texture's first row whichever way the graphics API has its rows
     v2f vert(float4 v : POSITION, float2 uv : TEXCOORD0)
@@ -89,7 +90,7 @@ Shader "Hidden/Justachae/EnvgUpscale"
                 O o;
                 // the heat, and its base layer (a) beside it: both settle and are sharpened alike
                 float4 c = tex2D(_MainTex, i.uv);
-                o.colour = float4(toPicture(float3(c.r, c.a, c.r)), 1);
+                o.colour = float4(toPicture(max(float3(c.r, c.a, c.r), _EnvgUpEnds.x)), 1);
                 float d = tex2Dlod(_EnvgDepth, float4(i.uv, 0, 0)).r;
                 d = d > 0.0 ? d : 1000.0;
                 // (started anew: every point from far outside last time's picture, so none of it is kept)
@@ -116,9 +117,14 @@ Shader "Hidden/Justachae/EnvgUpscale"
                 if (max(p.r, p.g) < 0.002)
                 {
                     float4 raw = tex2D(_EnvgUpRaw, i.uv);
-                    return float4(raw.r, 0, 0, raw.a);
+                    return float4(max(raw.r, _EnvgUpEnds.x), 0, 0, max(raw.a, _EnvgUpEnds.x));
                 }
-                float3 h = toHeat(p);
+                // (no colder and no hotter than anything there is. The sky lies in the last hundredth of the picture's range:
+                // the upscaler's own overshoot at an edge, less than that, read back as -157 C, and the display's sharp
+                // reading of the pixels beside it (its weights are below zero there) made a tree's edge as bright as skin.
+                // With the head swaying the edges move over the pixels, and these came and went: the user's video,
+                // 2026-12-21, crouching; lying down, nothing moved)
+                float3 h = clamp(toHeat(p), _EnvgUpEnds.x, _EnvgUpEnds.y);
                 return float4(0.5 * (h.r + h.b), 0, 0, h.g);
             }
             ENDCG
