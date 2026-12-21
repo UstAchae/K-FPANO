@@ -3,12 +3,66 @@ using UnityEngine;
 
 namespace EnvgFusion;
 
+// What a light draws, laid where its model stands when the frame is drawn. Not from Update: there the model still has the
+// last frame's pose (the animations and the head's last placing come after), and the flash hung beside the moving head,
+// its dome behind the real one (the user's video, 2026-12-21). What the frame's cameras see is drawn at each one's
+// pre-cull, after K-3PS-C has placed the head; the IR for K-3PS-C's tubes just before rendering, as its DrawIr asks.
+internal abstract class FpanoDrawn : MonoBehaviour
+{
+    private static readonly System.Collections.Generic.List<FpanoDrawn> All = new System.Collections.Generic.List<FpanoDrawn>();
+    private static bool _hooked, _reported;
+
+    protected abstract void DrawFor(Camera camera);
+    protected abstract void DrawIr();
+
+    protected virtual void OnEnable()
+    {
+        if (!_hooked)
+        {
+            _hooked = true;
+            Camera.onPreCull += PreCull;
+            Application.onBeforeRender += BeforeRender;
+        }
+        All.Add(this);
+    }
+
+    protected virtual void OnDisable() => All.Remove(this);
+
+    private static void PreCull(Camera camera)
+    {
+        if (All.Count == 0 || camera.cameraType != CameraType.Game)
+            return;
+        for (int i = 0; i < All.Count; i++)
+        {
+            try { All[i].DrawFor(camera); }
+            catch (System.Exception e) { Report(e); }
+        }
+    }
+
+    private static void BeforeRender()
+    {
+        for (int i = 0; i < All.Count; i++)
+        {
+            try { All[i].DrawIr(); }
+            catch (System.Exception e) { Report(e); }
+        }
+    }
+
+    private static void Report(System.Exception e)
+    {
+        if (_reported)
+            return;
+        _reported = true;
+        EnvgFusionPlugin.Log?.LogError("F-PANO RAILINK: a light's glow failed (reported once): " + e);
+    }
+}
+
 // A glow at a lens (shader Justachae/FPANO/StrobeGlow), drawn with Graphics.DrawMesh on the frames it is to show and
 // on no other: no renderer of ours sits in the player's model, where the game (or another mod) switching the model's
 // renderers on would leave it lit. The material and quad are made once; each light keeps its own property block.
 internal static class FpanoGlow
 {
-    internal struct Look { public bool Ir; public Color Colour; public float Size; public Vector4 Shape; public float Forward, Least, Far; }
+    internal struct Look { public bool Ir; public Color Colour; public float Size; public Vector4 Shape; public float Forward, Least, Far, Pull; }
 
     private static Material? _material;
     private static Mesh? _quad;
@@ -46,34 +100,28 @@ internal static class FpanoGlow
         block.SetColor(ColorId, look.Colour);
         block.SetFloat(SizeId, look.Size);
         block.SetVector(ShapeId, look.Shape);
-        block.SetVector(DirId, new Vector4(look.Forward, look.Least, look.Far, 0f));
+        block.SetVector(DirId, new Vector4(look.Forward, look.Least, look.Far, look.Pull));
     }
 
-    internal static void DrawAt(Matrix4x4 at, int layer, MaterialPropertyBlock block)
+    internal static void Draw(Matrix4x4 at, int layer, MaterialPropertyBlock block, Camera camera)
     {
         if (_material != null && _quad != null)
-            Graphics.DrawMesh(_quad, at, _material, layer, null, 0, block, false, false, false);
-    }
-
-    internal static void Draw(Transform lens, MaterialPropertyBlock block)
-    {
-        if (_material != null && _quad != null)
-            Graphics.DrawMesh(_quad, lens.localToWorldMatrix, _material, lens.gameObject.layer, null, 0, block, false, false, false);
+            Graphics.DrawMesh(_quad, at, _material, layer, camera, 0, block, false, false, false);
     }
 
     // an IR glow: seen only through night vision. K-3PS-C's eyepieces take it into their IR layer (the tubes' picture
     // only); without them, drawn in the frame while the game's own night vision is on
-    internal static void DrawIr(Transform lens, MaterialPropertyBlock block)
+    internal static void DrawIr(Matrix4x4 at, int layer, MaterialPropertyBlock block)
     {
         if (_material == null || _quad == null)
             return;
-        if (EyepieceLink.DrawIr(_quad, lens.localToWorldMatrix, _material, block))
+        if (EyepieceLink.DrawIr(_quad, at, _material, block))
         {
             return;
         }
         if (NightVisionOn())
         {
-            Graphics.DrawMesh(_quad, lens.localToWorldMatrix, _material, lens.gameObject.layer, null, 0, block, false, false, false);
+            Graphics.DrawMesh(_quad, at, _material, layer, null, 0, block, false, false, false);
         }
     }
 
@@ -127,7 +175,7 @@ internal static class FpanoGlow
 // then, the clear dome ("strobe_dome") is lit from inside in the
 // visible modes; in the IR modes the night-vision bloom with long star spikes, only while night vision is on. Dim modes
 // give a smaller, weaker flash. Found once, when the strobe's model is made; nothing searched or allocated per frame.
-internal sealed class FpanoStrobe : MonoBehaviour
+internal sealed class FpanoStrobe : FpanoDrawn
 {
     private const float Period = 1.03f, Flash = 0.10f;
     private const string StrobeA = "6a4f9a400000000000000061", StrobeB = "6a4f9a400000000000000062";
@@ -140,8 +188,8 @@ internal sealed class FpanoStrobe : MonoBehaviour
         // the visible modes: the dome itself lit (below), and the flash as the eye sees it from afar, a bright point that
         // does not shrink with the distance (the user, 2026-12-21: "太弱了，不符合实物，队友根本什么都看不到"; the maker: white
         // flash seen from three miles by night). No bigger than the dome close by: not the large halo of 0.2.18
-        new FpanoGlow.Look { Ir = false, Colour = new Color(1f, 0.95f, 0.85f) * 2f, Size = 0.014f, Shape = new Vector4(0.35f, 0.6f, 0f, 0f), Least = 0.003f, Far = 150f },
-        new FpanoGlow.Look { Ir = false, Colour = new Color(1f, 0.95f, 0.85f) * 4f, Size = 0.018f, Shape = new Vector4(0.35f, 0.6f, 0f, 0f), Least = 0.0038f, Far = 300f },
+        new FpanoGlow.Look { Ir = false, Colour = new Color(1f, 0.95f, 0.85f) * 2f, Size = 0.014f, Shape = new Vector4(0.35f, 0.6f, 0f, 0f), Least = 0.003f, Far = 150f, Pull = 0.03f },
+        new FpanoGlow.Look { Ir = false, Colour = new Color(1f, 0.95f, 0.85f) * 4f, Size = 0.018f, Shape = new Vector4(0.35f, 0.6f, 0f, 0f), Least = 0.0038f, Far = 300f, Pull = 0.03f },
     };
     // the visible modes: the clear dome lit from inside, warm white (the user's daylight video), dim and bright
     private static readonly Color[] DomeLight = { Color.clear, Color.clear, new Color(1f, 0.93f, 0.8f) * 0.8f, new Color(1f, 0.93f, 0.8f) * 2f };
@@ -160,6 +208,7 @@ internal sealed class FpanoStrobe : MonoBehaviour
     private Mesh? _domeMesh;
     private MaterialPropertyBlock? _domeBlock;
     private int _domeMode = -1;
+    private int _flash = -1;   // the mode flashing in this frame, -1 none
 
     private static Material? DomeMaterial()
     {
@@ -200,9 +249,9 @@ internal sealed class FpanoStrobe : MonoBehaviour
         strobe._lights = found.ToArray();
         strobe._modes = FpanoGlow.Modes(model.transform, Looks.Length);
         strobe._lens = FpanoGlow.FindDeep(model.transform, "strobe_lens");
-        if (strobe._lens != null && FpanoGlow.Ready())
-            strobe._block = new MaterialPropertyBlock();
         strobe._dome = FpanoGlow.FindDeep(model.transform, "strobe_dome");
+        if ((strobe._dome != null || strobe._lens != null) && FpanoGlow.Ready())
+            strobe._block = new MaterialPropertyBlock();
         strobe._domeMesh = strobe._dome != null ? strobe._dome.GetComponent<MeshFilter>()?.sharedMesh : null;
         if (strobe._domeMesh != null && DomeMaterial() != null)
             strobe._domeBlock = new MaterialPropertyBlock();
@@ -222,59 +271,77 @@ internal sealed class FpanoStrobe : MonoBehaviour
             if (light != null && light.enabled != on)
                 light.enabled = on;
         }
-        if (!on)
-            return;
         // the item's own state (on the head the game shows it on the model too; dropped, the model is left as it was,
         // but a strobe left on keeps flashing)
-        int mode = _state != null ? (_state.IsActive ? Mathf.Clamp(_state.SelectedMode, 0, Looks.Length - 1) : -1) : FpanoGlow.ActiveMode(_modes);
-        if (mode < 0)
-            return;
-        if (!Looks[mode].Ir)
-        {
-            // visible: the dome itself lit for the flash
-            if (_domeBlock == null || _dome == null || _domeMesh == null || _domeMaterial == null)
-                return;
-            if (mode != _domeMode)
-            {
-                _domeMode = mode;
-                _domeBlock.SetColor(DomeColorId, DomeLight[mode]);
-            }
-            Vector3 diode = _dome.TransformPoint(_domeMesh.bounds.center);
-            _domeBlock.SetVector(DomeLensId, new Vector4(diode.x, diode.y, diode.z, 0.009f));
-            int layer = _dome.gameObject.layer;
-            Matrix4x4 at = _dome.localToWorldMatrix;
-            for (int sub = 0; sub < _domeMesh.subMeshCount; sub++)
-                Graphics.DrawMesh(_domeMesh, at, _domeMaterial, layer, null, sub, _domeBlock, false, false, false);
-            if (_block != null && _lens != null)
-            {
-                if (mode != _blockMode)
-                {
-                    _blockMode = mode;
-                    FpanoGlow.Set(_block, Looks[mode]);
-                }
-                // over the middle of the dome, just out of the housing
-                Vector3 from = diode + _lens.forward * 0.012f;
-                Matrix4x4 glow = _lens.localToWorldMatrix;
-                glow.SetColumn(3, new Vector4(from.x, from.y, from.z, 1f));
-                FpanoGlow.DrawAt(glow, layer, _block);
-            }
-            return;
-        }
-        if (_block == null || _lens == null)
-            return;
+        _flash = !on ? -1 : _state != null ? (_state.IsActive ? Mathf.Clamp(_state.SelectedMode, 0, Looks.Length - 1) : -1) : FpanoGlow.ActiveMode(_modes);
+    }
+
+    protected override void OnDisable()
+    {
+        _flash = -1;
+        base.OnDisable();
+    }
+
+    // the light's place: the middle of the clear dome, at the mouth of the channel it sits in, facing out of it (the
+    // dome's own +y; "strobe_lens" stands on the housing's side wall, facing sideways: not where the light comes from)
+    private Matrix4x4 Place()
+    {
+        if (_dome == null || _domeMesh == null)
+            return _lens != null ? _lens.localToWorldMatrix : transform.localToWorldMatrix;
+        Matrix4x4 m = _dome.localToWorldMatrix;
+        Vector3 at = m.MultiplyPoint3x4(_domeMesh.bounds.center + Vector3.up * Mouth);
+        Vector4 y = m.GetColumn(1);
+        m.SetColumn(1, m.GetColumn(2));
+        m.SetColumn(2, y);
+        m.SetColumn(3, new Vector4(at.x, at.y, at.z, 1f));
+        return m;
+    }
+
+    private const float Mouth = 0.006f;
+
+    private bool Set(int mode)
+    {
+        if (_block == null)
+            return false;
         if (mode != _blockMode)
         {
             _blockMode = mode;
             FpanoGlow.Set(_block, Looks[mode]);
         }
-        FpanoGlow.DrawIr(_lens, _block);
+        return true;
+    }
+
+    protected override void DrawIr()
+    {
+        if (_flash >= 0 && Looks[_flash].Ir && Set(_flash))
+            FpanoGlow.DrawIr(Place(), gameObject.layer, _block!);
+    }
+
+    protected override void DrawFor(Camera camera)
+    {
+        if (_flash < 0 || Looks[_flash].Ir || _domeBlock == null || _dome == null || _domeMesh == null || _domeMaterial == null)
+            return;
+        // visible: the dome itself lit for the flash, and its glare
+        if (_flash != _domeMode)
+        {
+            _domeMode = _flash;
+            _domeBlock.SetColor(DomeColorId, DomeLight[_flash]);
+        }
+        Vector3 diode = _dome.TransformPoint(_domeMesh.bounds.center);
+        _domeBlock.SetVector(DomeLensId, new Vector4(diode.x, diode.y, diode.z, 0.009f));
+        int layer = _dome.gameObject.layer;
+        Matrix4x4 at = _dome.localToWorldMatrix;
+        for (int sub = 0; sub < _domeMesh.subMeshCount; sub++)
+            Graphics.DrawMesh(_domeMesh, at, _domeMaterial, layer, camera, sub, _domeBlock, false, false, false);
+        if (Set(_flash))
+            FpanoGlow.Draw(Place(), layer, _block!, camera);
     }
 }
 
 // The SureFire HL2-A and Princeton Tec MPLS on the RAILINK look lit while a mode is on: a steady glow at the lamp's
 // face ("lamp_lens", +z the beam), about the lens's size, in the mode's colour, brightest looking into the beam. The
 // IR modes only through night vision, and faint, as a real IR lamp seen through a tube.
-internal sealed class FpanoLamp : MonoBehaviour
+internal sealed class FpanoLamp : FpanoDrawn
 {
     private const string HlA = "6a4f9a400000000000000041", HlB = "6a4f9a400000000000000042", MpA = "6a4f9a400000000000000051", MpB = "6a4f9a400000000000000052";
 
@@ -319,21 +386,30 @@ internal sealed class FpanoLamp : MonoBehaviour
         EnvgFusionPlugin.Log?.LogInfo("F-PANO RAILINK: lamp " + model.name + ": " + (lamp._block != null ? "a lamp-face glow" : "no lamp-face glow (no lamp_lens or no shader)"));
     }
 
-    private void Update()
+    private int Shown()
     {
         if (_block == null || _lens == null)
-            return;
+            return -1;
         int mode = FpanoGlow.ActiveMode(_modes);
-        if (mode < 0)
-            return;
-        if (mode != _blockMode)
+        if (mode >= 0 && mode != _blockMode)
         {
             _blockMode = mode;
             FpanoGlow.Set(_block, _looks[mode]);
         }
-        if (_looks[mode].Ir)
-            FpanoGlow.DrawIr(_lens, _block);
-        else
-            FpanoGlow.Draw(_lens, _block);
+        return mode;
+    }
+
+    protected override void DrawIr()
+    {
+        int mode = Shown();
+        if (mode >= 0 && _looks[mode].Ir)
+            FpanoGlow.DrawIr(_lens!.localToWorldMatrix, _lens.gameObject.layer, _block!);
+    }
+
+    protected override void DrawFor(Camera camera)
+    {
+        int mode = Shown();
+        if (mode >= 0 && !_looks[mode].Ir)
+            FpanoGlow.Draw(_lens!.localToWorldMatrix, _lens.gameObject.layer, _block!, camera);
     }
 }
