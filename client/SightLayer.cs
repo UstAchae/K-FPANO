@@ -11,7 +11,9 @@ namespace EnvgFusion;
 // user's, 2026-12-20: "给我改成挡住"): DrawWindows.
 // Aiming through a magnified scope in the outline, its lens shows the outlines of what is behind it, not magnified (the
 // user's, 2026-12-20: "正常显示后面的轮廓，但是不放大轮廓"): then the sights are drawn late whole, and the plugin lays
-// their housing back over the copies everywhere but in the lens.
+// their housing back over the copies everywhere but in the lens. With them whatever of the gun stands ahead of that lens (a
+// clip-on sight, its riser, a front sight): the scope hides it, and its rings and screws were drawn in the lens (the
+// user's, 2026-12-21: "热轮廓模式画出了夹式瞄具内幕的线条，而且还是被白光瞄具挡住的前提下").
 // Most windows are drawn after the opaque scene and are not in its copies at all. Some are drawn with it (the EOTech's
 // back lens): those are drawn a step later, after the thermal picture has taken its copies.
 // Nothing is drawn twice and the game's own picture is the same: the same material pass into the same buffers, at the end
@@ -57,14 +59,17 @@ internal static class SightLayer
     private static bool _again;
     private static int _tries, _steady;
     private static bool _whole;
+    private static Renderer? _lens;
+    private const float AheadWithin = 0.06f;   // m from the line of the lens, beyond its own radius
 
     private static bool IsSlot(Transform t) => t.name.StartsWith("mod_", System.StringComparison.OrdinalIgnoreCase) && !t.name.StartsWith("mod_aim", System.StringComparison.OrdinalIgnoreCase);
     private static bool Named(string name) => name.IndexOf("linza", System.StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("lens", System.StringComparison.OrdinalIgnoreCase) >= 0;
 
     // at the start of the main camera's frame: how many of their parts are drawn late in it
-    // (whole: aimed through a magnified scope in the outline, the housings as well)
-    internal static int Frame(EFT.Player? player, bool whole)
+    // (lens: of the magnified scope aimed through in the outline, then the housings as well)
+    internal static int Frame(EFT.Player? player, Renderer? lens)
     {
+        bool whole = lens != null;
         _listed.Clear();
         var aims = player?.ProceduralWeaponAnimation?.ScopeAimTransforms;
         if (aims != null)
@@ -74,9 +79,10 @@ internal static class SightLayer
         bool same = _listed.Count == _sights.Count;
         for (int i = 0; same && i < _listed.Count; i++)
             same = _listed[i] == _sights[i];
-        if (whole != _whole)
+        if (whole != _whole || lens != _lens)
         {
             _whole = whole;
+            _lens = lens;
             same = false;
         }
         if (!same)
@@ -102,12 +108,66 @@ internal static class SightLayer
                         Note?.Invoke("the sight " + sight.name + ": its window " + window.name + " blocks the full thermal picture");
                 }
             }
+            if (lens != null)
+                Ahead(lens, player?.ProceduralWeaponAnimation?.CurrentScope?.Bone);
         }
         _again = !Begin(out int late);
         _steady = _again ? 0 : _steady + 1;
         if (_steady > 60)
             _tries = 0;   // (changed once at every aim is not changed all the time)
         return late;
+    }
+
+    // what of the gun is in the lens's view: ahead of it, by the line from where the game puts the eye through its middle.
+    // Taken generously: what is not in the lens is laid back as the housings are.
+    private static void Ahead(Renderer lens, Transform? eye)
+    {
+        WeaponPrefab? gun = lens.GetComponentInParent<WeaponPrefab>();
+        if (gun == null || eye == null)
+            return;
+        Bounds glass = lens.bounds;
+        Vector3 middle = glass.center, along = (middle - eye.position).normalized;
+        if (along == Vector3.zero)
+            return;
+        float within = Mathf.Min(glass.extents.x, Mathf.Min(glass.extents.y, glass.extents.z)) + glass.extents.magnitude * 0.6f + AheadWithin;
+        Lods(gun.transform);
+        gun.GetComponentsInChildren(false, _found);
+        int taken = 0;
+        foreach (Renderer r in _found)
+        {
+            if (r is not MeshRenderer || r == lens || _skip.Contains(r))
+                continue;
+            Bounds b = r.bounds;
+            float far = Vector3.Dot(b.center - middle, along)
+                + Mathf.Abs(along.x) * b.extents.x + Mathf.Abs(along.y) * b.extents.y + Mathf.Abs(along.z) * b.extents.z;
+            if (far <= 0.005f)
+                continue;
+            Vector3 onLine = middle + along * Mathf.Max(0f, Vector3.Dot(b.center - middle, along));
+            if ((b.ClosestPoint(onLine) - onLine).magnitude < within && Take(r, true))
+                taken++;
+        }
+        _found.Clear(); _lods.Clear(); _skip.Clear();
+        if (_noted.Add("ahead " + gun.name + taken))
+            Note?.Invoke("aimed through a magnified scope in the outline: " + taken + " part(s) of the gun ahead of its lens left out of the lens");
+    }
+
+    // the parts of the models' lesser levels of detail, into _skip
+    private static void Lods(Transform root)
+    {
+        _skip.Clear();
+        root.GetComponentsInChildren(true, _lods);
+        foreach (LODGroup g in _lods)
+        {
+            LOD[] lods = g.GetLODs();
+            for (int l = 1; l < lods.Length; l++)
+                foreach (Renderer r in lods[l].renderers)
+                    if (r != null)
+                        _skip.Add(r);
+            if (lods.Length > 0)
+                foreach (Renderer r in lods[0].renderers)
+                    if (r != null)
+                        _skip.Remove(r);
+        }
     }
 
     private static void Collect(Transform sight)
@@ -124,20 +184,7 @@ internal static class SightLayer
             _optics.Clear();
             return;
         }
-        _skip.Clear();
-        root.GetComponentsInChildren(true, _lods);
-        foreach (LODGroup g in _lods)
-        {
-            LOD[] lods = g.GetLODs();
-            for (int l = 1; l < lods.Length; l++)
-                foreach (Renderer r in lods[l].renderers)
-                    if (r != null)
-                        _skip.Add(r);
-            if (lods.Length > 0)
-                foreach (Renderer r in lods[0].renderers)
-                    if (r != null)
-                        _skip.Remove(r);
-        }
+        Lods(root);
         // (the lens itself shows the scope's own picture: the game's)
         foreach (OpticSight optic in _optics)
             if (optic != null && optic.LensRenderer != null)
