@@ -24,7 +24,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.122";
+    public const string Version = "0.2.123";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1486,6 +1486,7 @@ internal static class EnvgFusion
     {
         public Renderer[] Parts = System.Array.Empty<Renderer>();
         public float[] Warm = System.Array.Empty<float>();
+        public int Stamp;
         public bool[] Own = System.Array.Empty<bool>();   // the body's own mesh (it holds the hands)
     }
     private static readonly Dictionary<EFT.Player, Worn> _bodyRenderers = new Dictionary<EFT.Player, Worn>();
@@ -1535,6 +1536,7 @@ internal static class EnvgFusion
             Parts = System.Array.ConvertAll(order, k => worn.Parts[k]),
             Warm = System.Array.ConvertAll(order, k => worn.Warm[k]),
             Own = System.Array.ConvertAll(order, k => worn.Own[k]),
+            Stamp = WornStamp(body),
         };
     }
     private static readonly EFT.InventoryLogic.EquipmentSlot[] Gear =
@@ -1542,6 +1544,17 @@ internal static class EnvgFusion
         EFT.InventoryLogic.EquipmentSlot.TacticalVest, EFT.InventoryLogic.EquipmentSlot.ArmorVest, EFT.InventoryLogic.EquipmentSlot.Backpack,
         EFT.InventoryLogic.EquipmentSlot.Headwear, EFT.InventoryLogic.EquipmentSlot.Earpiece, EFT.InventoryLogic.EquipmentSlot.FaceCover, EFT.InventoryLogic.EquipmentSlot.Eyewear,
     };
+
+    // What someone wears now, by its models: the game brings them one by one after the person is there (and again when
+    // something is put on or taken off), so a list made at the start of a raid lacked helmet, vest and pack, and those
+    // showed as the heat of their colour, colder than the floor (the user's picture, 2026-12-21).
+    private static int WornStamp(EFT.PlayerBody body)
+    {
+        int stamp = 17;
+        foreach (EFT.InventoryLogic.EquipmentSlot slot in Gear)
+            stamp = stamp * 31 + (body.SlotViews.TryGetByKey(slot, out EFT.PlayerBody.SlotView? view) && view != null && view.Model != null ? view.Model.GetInstanceID() : 0);
+        return stamp;
+    }
 
     private static Vector4 Palm(Transform? palm) => palm != null ? new Vector4(palm.position.x, palm.position.y, palm.position.z, 1f) : Vector4.zero;
     private static void DrawWorn(CommandBuffer cb, EFT.Player owner, Worn worn, bool byPart, ref int drawn)
@@ -1665,15 +1678,15 @@ internal static class EnvgFusion
         cb.SetRenderTarget(BodyTempId, BuiltinRenderTextureType.CameraTarget);
         cb.ClearRenderTarget(false, true, Color.clear);
         int drawn = 0;
-        // (the parts of a person apart in the outline modes; the fused pictures keep the game's own method, one heat)
-        bool byPart = LinesShown;
+        // (the parts of a person apart in every mode: as one heat, plates and rifle showed as hot as the face)
+        const bool byPart = true;
         TrackDeaths(players);
         foreach (EFT.Player player in players)
         {
             // not the one looking: his own head and body sit around the camera (unseen) and would cover the view
             if (player == null || player.PlayerBody == null)
                 continue;
-            if (!_bodyRenderers.TryGetValue(player, out Worn worn) || System.Array.Exists(worn.Parts, r => r == null))
+            if (!_bodyRenderers.TryGetValue(player, out Worn worn) || worn.Stamp != WornStamp(player.PlayerBody) || System.Array.Exists(worn.Parts, r => r == null))
             {
                 // the one looking: only his hands (and gloves), in view in front of him; his head and body sit around
                 // the camera unseen and would cover the view
@@ -1701,7 +1714,7 @@ internal static class EnvgFusion
                 float left = Mathf.Exp(-(float)System.Math.Max(now - corpse.Value, 0.0) / CorpseCooling);
                 if (left < 0.02f)
                     continue;
-                if (!_bodyRenderers.TryGetValue(dead, out Worn worn) || System.Array.Exists(worn.Parts, r => r == null))
+                if (!_bodyRenderers.TryGetValue(dead, out Worn worn) || worn.Stamp != WornStamp(dead.PlayerBody) || System.Array.Exists(worn.Parts, r => r == null))
                 {
                     worn = Dress(dead.PlayerBody, dead.PlayerBody.GetComponentsInChildren<Renderer>(true));
                     _bodyRenderers[dead] = worn;
