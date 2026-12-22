@@ -25,13 +25,13 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.139";
+    public const string Version = "0.2.140";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
     internal static ManualLogSource? Log;
     internal static ConfigEntry<bool>? On, WhitePhosphor;
-    internal static ConfigEntry<float>? GrassAmount, ThermalField, Latency, MinSpread, BodyHeat, ShapeNeedsHeat, Washout, LineWidth, Brightness, Amount, TubeBrightness, Softness, Glow, Smoothing, AirTemperature, I2Noise, HeatEdges, GeometryEdges, Declutter, LocalContrast;
+    internal static ConfigEntry<float>? OutlineContrast, GrassAmount, ThermalField, Latency, MinSpread, BodyHeat, ShapeNeedsHeat, Washout, LineWidth, Brightness, Amount, TubeBrightness, Softness, Glow, Smoothing, AirTemperature, I2Noise, HeatEdges, GeometryEdges, Declutter, LocalContrast;
     // the thermal picture's pixels to a degree (no setting any more). 24 from 16 at the user's word ("提高到 1.5 倍",
     // 2026-12-19); what is counted in pixels keeps its look by EnvgChain's Grain
     internal const float PixelsPerDegree = 24f;
@@ -40,7 +40,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
     internal const string ShowOutline = "轮廓", ShowFusion = "白热融合", ShowBlackHot = "黑热融合", ShowI2 = "纯夜视";
     // the device's four modes, in the order the arrow keys step through them
     internal static readonly string[] Modes = { ShowI2, ShowOutline, ShowFusion, ShowBlackHot };
-    internal static ConfigEntry<BepInEx.Configuration.KeyboardShortcut>? NextMode, PreviousMode, GainUp, GainDown, LeftLight, RightLight;
+    internal static ConfigEntry<BepInEx.Configuration.KeyboardShortcut>? ContrastUp, ContrastDown, NextMode, PreviousMode, GainUp, GainDown, LeftLight, RightLight;
     internal static ConfigEntry<float>? I2Level;
     private const float GainFullTravel = 2.5f;   // seconds for the gain to go from dark to full with an arrow held
     internal static float GainShownUntil;   // the I2 gain bar shows while it changes and for a moment after
@@ -60,6 +60,12 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         GrassAmount = JustachaeSettings.Bind(this, Section, "草的轮廓强度", 2f,
             new ConfigDescription("轮廓模式里，草比地面冷多少（°C）：草丛和草地边缘（路边、空地）的线由此而来。越大线越多越亮；0 是没有草的线（原版方法本来的样子）。",
                 new AcceptableValueRange<float>(0f, 5f), new ConfigurationManagerAttributes { Order = 8 }));
+        OutlineContrast = JustachaeSettings.Bind(this, Section, "轮廓对比度", 1f,
+            new ConfigDescription("轮廓模式里，一条边两侧至少差多少度才画线：1 是所有的线（原来的样子）；越低，温差小的线（草、地面、墙）越先消失，最低 0 时两侧要差 8°C 以上，大多只剩人。游戏里用 ALT + ↑/↓ 调，每下 0.1。", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { Order = 7 }));
+        ContrastUp = JustachaeSettings.Bind(this, Section, "轮廓对比度 +", new BepInEx.Configuration.KeyboardShortcut(KeyCode.UpArrow, KeyCode.LeftAlt),
+            new ConfigDescription("调高轮廓对比度（更多线）。", null, new ConfigurationManagerAttributes { Order = 7 }));
+        ContrastDown = JustachaeSettings.Bind(this, Section, "轮廓对比度 -", new BepInEx.Configuration.KeyboardShortcut(KeyCode.DownArrow, KeyCode.LeftAlt),
+            new ConfigDescription("调低轮廓对比度（温差小的线先消失）。", null, new ConfigurationManagerAttributes { Order = 7 }));
         NextMode = JustachaeSettings.Bind(this, Section, "下一个模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.RightArrow),
             new ConfigDescription("切到下一个模式（纯夜视 → 轮廓 → 白热融合 → 黑热融合）。", null, new ConfigurationManagerAttributes { Order = 8 }));
         PreviousMode = JustachaeSettings.Bind(this, Section, "上一个模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.LeftArrow),
@@ -167,6 +173,10 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         // ← →: the device's modes (not while a menu, the inventory or the map has the cursor)
         if (EnvgFusion.Active && Show != null && !Cursor.visible)
         {
+            // Alt + up/down: the outline's contrast, a tenth a press
+            int contrast = ContrastUp != null && ContrastUp.Value.IsDown() ? 1 : ContrastDown != null && ContrastDown.Value.IsDown() ? -1 : 0;
+            if (contrast != 0 && OutlineContrast != null)
+                OutlineContrast.Value = Mathf.Clamp01(Mathf.Round(OutlineContrast.Value * 10f + contrast) / 10f);
             int step = alt || ClipOnLink.TakesModeArrows ? 0 : NextMode != null && NextMode.Value.IsDown() ? 1 : PreviousMode != null && PreviousMode.Value.IsDown() ? -1 : 0;
             if (step != 0)
             {
@@ -178,7 +188,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
             // ↑ ↓: the tubes' gain, smoothly: a tap nudges it, held it runs (dark to full in GainFullTravel)
             if (I2Level != null)
             {
-                bool mine = !ClipOnLink.TakesArrows;   // aiming through a night-vision clip-on: the arrows turn its knob, not ours
+                bool mine = !ClipOnLink.TakesArrows && !alt;   // aiming through a night-vision clip-on: the arrows turn its knob, not ours
                 bool up = mine && GainUp != null && GainUp.Value.IsPressed(), down = mine && GainDown != null && GainDown.Value.IsPressed();
                 bool tapUp = mine && GainUp != null && GainUp.Value.IsDown(), tapDown = mine && GainDown != null && GainDown.Value.IsDown();
                 float change = (tapUp ? 0.03f : 0f) - (tapDown ? 0.03f : 0f) + ((up ? 1f : 0f) - (down ? 1f : 0f)) * Time.unscaledDeltaTime / GainFullTravel;
@@ -599,6 +609,7 @@ internal static class EnvgFusion
         t.MinSpread = EnvgFusionPlugin.MinSpread?.Value ?? 3f;
         t.NativeMethod = true;   // the game's own method (the T-7's), the only one
         t.GrassGain = EnvgFusionPlugin.GrassAmount?.Value ?? 2f;
+        t.LineMinDiff = (1f - (EnvgFusionPlugin.OutlineContrast?.Value ?? 1f)) * 8f;
         // the grass from our model joins the game's method in the outline mode only
         t.NativeGrass = EnvgFusionPlugin.Show?.Value == EnvgFusionPlugin.ShowOutline;
         return t;

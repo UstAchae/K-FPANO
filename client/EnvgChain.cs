@@ -36,6 +36,7 @@ internal sealed class EnvgChainInput
     public float ResidualHeat = 4f, BodyHeat = 1f, GroundPatches = 1.5f, Air = 15f, LightHeating = 15f, Daylight, SkyCooling = 4f;
     public bool NativeMethod, NativeGrass;
     public float GrassGain = 2f, RoadWarm = 2f;
+    public float LineMinDiff;   // the contrast knob: the least temperature difference across an edge that makes a line (C)
     public float MinSpread = 3f;   // °C
     public float FoliageStepLo = 0.12f, FoliageStepHi = 0.3f;
     public float LineBase = 0.4f, LineHot = 1.2f, LineHotAbove = 12f;
@@ -78,6 +79,7 @@ internal static class EnvgChain
     private static readonly int GeometryId = Shader.PropertyToID("_EnvgGeometry");
     private static readonly int MixId = Shader.PropertyToID("_EnvgMix");
     private static readonly int GainLimitId = Shader.PropertyToID("_EnvgGainLimit");
+    private static readonly int LineMinDiffId = Shader.PropertyToID("_EnvgLineMinDiff");
     private static readonly int MotionId = Shader.PropertyToID("_EnvgMotion");
     private static readonly int EdgeHistoryId = Shader.PropertyToID("_EnvgEdgeHistory");
     private static readonly int TemporalId = Shader.PropertyToID("_EnvgTemporal");
@@ -345,6 +347,7 @@ internal static class EnvgChain
             // heat edges and geometric edges as one set of lines
             cb.SetGlobalTexture(GeometryId, t.HistoryB);
             cb.SetGlobalVector(GainLimitId, new Vector4(Mathf.Max(t.MinSpread, 0.05f) / 100f, 0f, 0f, 0f));
+            cb.SetGlobalVector(LineMinDiffId, new Vector4(Mathf.Max(t.LineMinDiff, 0f), 0f, 0f, 0f));
             cb.SetGlobalVector(FoliageStepId, new Vector4(t.FoliageStepLo, t.FoliageStepHi, 0f, 0f));
             cb.SetGlobalVector(MixId, new Vector4(t.HeatEdges, t.GeometryEdges, t.LocalContrast, t.ShapeNeedsHeat));
             Step(cb, t.Blurred, t.Edges, m, 11);

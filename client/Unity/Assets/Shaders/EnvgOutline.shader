@@ -661,6 +661,8 @@ Shader "Justachae/FPANO/Outline"
             sampler2D _EnvgGeometry;   // the supersampled picture: g holds the geometric edges
             float4 _EnvgMix;           // x: heat edges' strength, y: geometric edges' strength, z: local contrast, w: shapes need a temperature difference
             sampler2D _EnvgLocal;      // the heat's mean and mean square around each point
+            float4 _EnvgLineMinDiff;   // x: the outline's contrast knob: the least temperature difference across an edge (C) that still
+                                       // makes a line; weaker edges fade out over the 30 percent below it. 0: every line
             float4 _EnvgGainLimit;     // x: the smallest spread of heat the gain control stretches to full scale (C/100):
                                        // a real core's gain has a ceiling, so a flat night scene stays flat
             sampler2D _EnvgAlbedoSoft; // the colour averaged over a few pixels (foliage is green)
@@ -721,6 +723,11 @@ Shader "Justachae/FPANO/Outline"
                 float gate = smoothstep(lerp(0.25, 1.5, foliage), lerp(1.0, 3.0, foliage), across);
                 geo *= lerp(1.0, max(gate, bigStep * foliage), _EnvgMix.w);
                 float e = max(r * _EnvgMix.x, geo * _EnvgMix.y);
+                // the contrast knob (Alt + up/down): as a real outline mode, by how much the two sides of an edge differ in
+                // temperature, not by how warm either is: a small step (grass on the ground) goes first, a person against
+                // a cold background last
+                if (_EnvgLineMinDiff.x > 0.0)
+                    e *= smoothstep(_EnvgLineMinDiff.x * 0.7, _EnvgLineMinDiff.x, (hi - lo) * 100.0);
                 return float4(e, e, e, 1);
             }
             ENDCG
