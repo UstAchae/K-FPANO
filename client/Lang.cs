@@ -47,6 +47,8 @@ internal static partial class Lang
     }
 
     // A colon after a label: the full-width one in Chinese.
+    private static GUIStyle _choice;
+
     internal static string Colon => Zh ? "：" : ": ";
 
     // The description a setting is bound with, given the name, group and description to show in English (and its list
@@ -67,16 +69,24 @@ internal static partial class Lang
         if (attributes.CustomDrawer == null && description.AcceptableValues is AcceptableValueList<string> list)
         {
             object[] values = list.AcceptableValues.Cast<object>().ToArray();
+            // At most two to a row, the words wrapped in the button: wider, they widened the whole F12 window (six ECOTI
+            // modes in one row, the user's, 2026-12-22).
             attributes.CustomDrawer = entry =>
             {
-                GUILayout.BeginHorizontal();
-                foreach (object value in values)
+                if (_choice == null) _choice = new GUIStyle(GUI.skin.button) { wordWrap = true };
+                GUILayout.BeginVertical();
+                for (int row = 0; row < values.Length; row += 2)
                 {
-                    bool on = Equals(entry.BoxedValue, value);
-                    if (GUILayout.Toggle(on, T((string)value), GUI.skin.button, GUILayout.ExpandWidth(true)) && !on)
-                        entry.BoxedValue = value;
+                    GUILayout.BeginHorizontal();
+                    for (int i = row; i < Math.Min(row + 2, values.Length); i++)
+                    {
+                        bool on = Equals(entry.BoxedValue, values[i]);
+                        if (GUILayout.Toggle(on, T((string)values[i]), _choice, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true)) && !on)
+                            entry.BoxedValue = values[i];
+                    }
+                    GUILayout.EndHorizontal();
                 }
-                GUILayout.EndHorizontal();
+                GUILayout.EndVertical();
             };
         }
         return new ConfigDescription(description.Description, description.AcceptableValues, tags);
