@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.138";
+    public const string Version = "0.2.139";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1555,6 +1555,58 @@ internal static class EnvgFusion
     }
 
     private static Vector4 Palm(Transform? palm) => palm != null ? new Vector4(palm.position.x, palm.position.y, palm.position.z, 1f) : Vector4.zero;
+    // Machines warm in the thermal picture (the user's, 2026-12-22: "热融合里的 BTR 不发热也不对", the plane and the drop
+    // too). The game's own method gives them the colour of their paint, as cold as a wall. Drawn into the same mask as
+    // people: the BTR (its engine runs all raid and warms the hull through), the airdrop's plane (its engines, against the
+    // cold sky) and a landed crate's burning flare; the crate itself is the air's own. From the game world's own
+    // references, each one's renderers collected once.
+    private const float BtrWarm = 0.7f, PlaneWarm = 0.8f, FlareWarm = 1f;
+    private static readonly Dictionary<GameObject, Renderer[]> _machineParts = new Dictionary<GameObject, Renderer[]>();
+
+    private static void DrawMachines(CommandBuffer cb, EFT.GameWorld world, ref int drawn)
+    {
+        if (world == null)
+            return;
+        EFT.Vehicle.BTRView? btr = world.BtrController?.BtrView;
+        if (btr != null)
+            DrawMachine(cb, btr.gameObject, BtrWarm, "BTR", ref drawn);
+        List<EFT.SynchronizableObjects.SynchronizableObject>? active = world.SynchronizableObjectLogicProcessor?._activeSynchronizableObjects;
+        if (active == null)
+            return;
+        foreach (EFT.SynchronizableObjects.SynchronizableObject thing in active)
+        {
+            if (thing == null || !thing.gameObject.activeInHierarchy)
+                continue;
+            if (thing is EFT.SynchronizableObjects.AirplaneSynchronizableObject)
+                DrawMachine(cb, thing.gameObject, PlaneWarm, "airdrop plane", ref drawn);
+            else if (thing is EFT.SynchronizableObjects.AirdropSynchronizableObject drop && drop.AirdropFlare != null && drop.AirdropFlare.activeInHierarchy)
+                DrawMachine(cb, drop.AirdropFlare, FlareWarm, "airdrop flare", ref drawn);
+        }
+    }
+
+    private static void DrawMachine(CommandBuffer cb, GameObject machine, float warm, string what, ref int drawn)
+    {
+        if (_machineParts.Count > 16)
+            _machineParts.Clear();
+        if (!_machineParts.TryGetValue(machine, out Renderer[] parts) || System.Array.Exists(parts, r => r == null))
+        {
+            parts = machine.GetComponentsInChildren<Renderer>(true);
+            _machineParts[machine] = parts;
+            EnvgFusionPlugin.Log?.LogInfo("ENVG body heat: " + what + " warm in the heat mask (" + parts.Length + " renderers, " + warm.ToString("F2") + " of the way from the air to skin)");
+        }
+        cb.SetGlobalVector(BodyPartId, new Vector4(warm, 0f, 0f, 0f));
+        foreach (Renderer renderer in parts)
+        {
+            if (renderer == null || !renderer.enabled || !renderer.isVisible || !renderer.gameObject.activeInHierarchy
+                || renderer is ParticleSystemRenderer || renderer is LineRenderer || renderer is TrailRenderer)
+                continue;
+            int subs = renderer.sharedMaterials.Length;
+            for (int sub = 0; sub < subs; sub++)
+                cb.DrawRenderer(renderer, _bodyMaterial, sub, 0);
+            drawn++;
+        }
+    }
+
     private static void DrawWorn(CommandBuffer cb, EFT.Player owner, Worn worn, bool byPart, ref int drawn)
     {
         if (byPart)
@@ -1700,6 +1752,8 @@ internal static class EnvgFusion
             // (your own hands and sleeves stay one heat: they are a blur before the goggle's lens)
             DrawWorn(cb, player, worn, byPart && !player.IsYourPlayer, ref drawn);
         }
+        // the machines the thermal sees warm (the BTR, the airdrop's plane, a landed crate's flare)
+        DrawMachines(cb, Comfort.Common.Singleton<EFT.GameWorld>.Instance, ref drawn);
         // the dead, cooling: their warmth falls toward the air after death (Newton's law), the mask holds how warm
         if (_corpses.Count > 0)
         {
