@@ -17,12 +17,20 @@ internal static partial class Lang
     {
         try
         {
-            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Battlestate Games", "Escape from Tarkov", "Settings", "Game.ini");
-            if (!File.Exists(path))
+            // SPT keeps the game's settings in its own folder (SPT_Runtime/user/sptSettings), not in the player's AppData:
+            // the AppData file is the live game's, read only when SPT's is not there.
+            string path = new[]
+            {
+                Path.Combine(BepInEx.Paths.GameRootPath, "SPT_Runtime", "user", "sptSettings", "Game.ini"),
+                Path.Combine(BepInEx.Paths.GameRootPath, "user", "sptSettings", "Game.ini"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Battlestate Games", "Escape from Tarkov", "Settings", "Game.ini"),
+            }.FirstOrDefault(File.Exists);
+            if (path == null)
                 return false;
             System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(path), "\"Language\"\\s*:\\s*\"([^\"]*)\"");
-            return m.Success && (m.Groups[1].Value.StartsWith("ch", StringComparison.OrdinalIgnoreCase) || m.Groups[1].Value.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
+            bool zh = m.Success && (m.Groups[1].Value.StartsWith("ch", StringComparison.OrdinalIgnoreCase) || m.Groups[1].Value.StartsWith("zh", StringComparison.OrdinalIgnoreCase));
+            EnvgFusionPlugin.Log?.LogInfo("F12 language: " + (zh ? "Chinese" : "English") + " (the game's \"" + (m.Success ? m.Groups[1].Value : "?") + "\", " + path + ")");
+            return zh;
         }
         catch { return false; }
     }
