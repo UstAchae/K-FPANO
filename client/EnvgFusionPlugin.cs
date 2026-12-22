@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.132";
+    public const string Version = "0.2.133";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1607,6 +1607,13 @@ internal static class EnvgFusion
         }
     }
 
+    // In the outline modes every part brought most of the way to the skin's warmth: with the parts as they are a man's
+    // outline was as weak as the grass's and the trees' (the rifle 8% of the way from the air to the skin, plates 22%);
+    // lifted, the coldest part stands 63% of the way off the air and the parts still differ, by 40% of what they did,
+    // so the folds and the gear keep their lines (the user's choice, 2026-12-22, between one heat and the parts apart).
+    private const float OutlineLift = 0.6f;
+    private static float Lifted(float warm) => LinesShown ? OutlineLift + (1f - OutlineLift) * warm : warm;
+
     private static void DrawWorn(CommandBuffer cb, EFT.Player owner, Worn worn, bool byPart, ref int drawn)
     {
         if (byPart)
@@ -1626,7 +1633,7 @@ internal static class EnvgFusion
             if (!owner.IsYourPlayer && TakenOff(renderer, owner))
                 continue;
             if (byPart)
-                cb.SetGlobalVector(BodyPartId, new Vector4(worn.Warm[k], worn.Own[k] ? 1f : 0f, 0f, 0f));
+                cb.SetGlobalVector(BodyPartId, new Vector4(Lifted(worn.Warm[k]), worn.Own[k] ? 1f : 0f, 0f, 0f));
             int subs = renderer.sharedMaterials.Length;
             for (int sub = 0; sub < subs; sub++)
                 cb.DrawRenderer(renderer, _bodyMaterial, sub, 0);
@@ -1728,10 +1735,9 @@ internal static class EnvgFusion
         cb.SetRenderTarget(BodyTempId, BuiltinRenderTextureType.CameraTarget);
         cb.ClearRenderTarget(false, true, Color.clear);
         int drawn = 0;
-        // (the parts of a person apart in the full heat: as one heat, plates and rifle showed as hot as the face. In the
-        // outline modes one heat again, as they first were: with the parts apart a man's lines were as weak as the grass's
-        // and the trees', the user's, 2026-12-22, beside their pictures of the early outline)
-        bool byPart = !LinesShown;
+        // (the parts of a person apart in every mode: as one heat, plates and rifle showed as hot as the face, and in the
+        // outline modes the folds and the gear had no lines at all, the user's, 2026-12-22)
+        const bool byPart = true;
         TrackDeaths(players);
         foreach (EFT.Player player in players)
         {
