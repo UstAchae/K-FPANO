@@ -1157,7 +1157,7 @@ Shader "Justachae/FPANO/Outline"
         // cream; white hot (warm light) or black hot (cold light). The scene at the T-7's own levels, people over it.
         Pass
         {
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend One OneMinusSrcAlpha
             CGPROGRAM
             #pragma vertex vertScreen
             #pragma fragment fragFusion
@@ -1216,10 +1216,14 @@ Shader "Justachae/FPANO/Outline"
                 float level = levelOf(h * 100.0, _EnvgFusion.x);
                 // (the sepia's own brightness: 24 at its dark end, 126 in the middle, 228 at its light end)
                 float v = saturate((level - 0.095) / 0.799);
-                // the sepia of the device's display, dark brown to cream (display values, as the frame holds them)
-                float3 dark = float3(0.13, 0.09, 0.05), mid = float3(0.55, 0.43, 0.30), light = float3(0.96, 0.89, 0.75);
-                float3 c = v < 0.5 ? lerp(dark, mid, v * 2.0) : lerp(mid, light, v * 2.0 - 1.0);
-                return float4(c * _EnvgParams.z, _EnvgFusion.y * field);
+                // The display's light added over the tubes' picture, as the device's combiner does: where the picture is
+                // light the sepia lies thick, where it is dark the tubes show through nearly as they are (a flat sepia
+                // fog over all of it before, the user's, 2026-12-22, beside the maker's footage). Measured on that
+                // footage, white hot, inside the rectangle against the same things beside it: the tubes kept at about
+                // half, the display's light 62 48 38 (of 255) where its picture is dark, 146 125 101 where it is light.
+                float3 dark = float3(0.24, 0.19, 0.15), light = float3(0.57, 0.49, 0.40);
+                float3 c = lerp(dark, light, v);
+                return float4(c * _EnvgParams.z * field, 0.5 * field);
             }
             ENDCG
         }
