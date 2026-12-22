@@ -116,7 +116,7 @@ internal static class FpanoLights
                 continue;
             c.LightMod.SetLightState(c.LightMod.GetLightState(false, true));
             changed = true;
-            AddShown(c, side, true);
+            AddShown(c, true);
         }
         if (!changed)
             return;
@@ -159,7 +159,7 @@ internal static class FpanoLights
     // 提示，游戏自带的那种". One line for each kind (the two strobes as one).
     private static readonly List<string> _shown = new();
 
-    private static void AddShown(TacticalComboVisualController c, string side, bool withState)
+    private static void AddShown(TacticalComboVisualController c, bool withState)
     {
         Item item = c.LightMod.Item;
         int mode = c.LightMod.SelectedMode;
@@ -171,8 +171,6 @@ internal static class FpanoLights
             case "strobe": line = "HEL-STAR 频闪：" + Pick(mode, "红外 弱", "红外 强", "可见光 弱", "可见光 强"); break;
             default: line = item.LocalizedShortName() + "：模式 " + (mode + 1); break;
         }
-        if (side == LeftSlot) line = "左 " + line;
-        else if (side == RightSlot) line = "右 " + line;
         if (withState && !c.LightMod.IsActive)
             line += "（关）";
         if (!_shown.Contains(line))
