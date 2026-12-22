@@ -108,6 +108,7 @@ internal static class EnvgChain
     // the scene's temperatures by the game's method (the air to the air + 8), C/100: what the upscaler keeps finest
     private static readonly int UpEndsId = Shader.PropertyToID("_EnvgUpEnds");
     private static Vector4 SceneRange(float air) => new Vector4(air / 100f, 100f / 8f, 0f, 0f);
+    private static Vector4 HeRange => new Vector4(_heLo, 1f / Mathf.Max(_heHi - _heLo, 1e-5f), 0f, 0f);
 
     // the heat picture's own history (pass 36), ping-ponged
     private static RenderTexture? _heatHistA, _heatHistB;
@@ -124,10 +125,116 @@ internal static class EnvgChain
     private static readonly int HeatHistoryId = Shader.PropertyToID("_EnvgHeatHistory");
     private static readonly int HeatTemporalId = Shader.PropertyToID("_EnvgHeatTemporal");
 
+    // ---- plateau histogram equalization of the fused display (the base layer's temperatures) ----
+    internal const int HeWidth = 160, HeHeight = 90, HeBins = 256;
+    private static RenderTexture? _heSmall, _heHalf, _heQuarter;
+    internal static RenderTexture? HeSmall;
+    private static Texture2D? _heLut;
+    private static readonly float[] _heLevels = new float[HeBins], _heTarget = new float[HeBins];
+    private static readonly int[] _heCount = new int[HeBins], _heFine = new int[1024];
+    private static float _heLo = 0.1f, _heHi = 0.2f;
+    private const float SceneShare = 0.7f;   // of the display, for the scene; the rest for what is hotter
+    private static bool _heValid;
+    private static readonly int HeLutId = Shader.PropertyToID("_EnvgHeLut");
+    private static readonly int HeRangeId = Shader.PropertyToID("_EnvgHeRange");
+
+    // From the small picture's temperatures: the range (1st to 99th percentile, at least minSpan wide), a histogram over
+    // it with each bin held to a plateau (a large even area, the sky or a wall, can't take the whole display), its
+    // cumulative sum as the display level, mixed a quarter with a straight ramp; followed over half a second.
+    internal static void BuildLut(Unity.Collections.NativeArray<float> values, float minSpanC, float airC, float dt, bool instant)
+    {
+        int n = values.Length;
+        if (n == 0)
+            return;
+        float min = float.MaxValue, max = float.MinValue;
+        for (int i = 0; i < n; i++)
+        {
+            float v = values[i];
+            if (float.IsNaN(v) || float.IsInfinity(v))
+                continue;
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+        if (!(max > min))
+            max = min + 0.01f;
+        System.Array.Clear(_heFine, 0, _heFine.Length);
+        float fineScale = (_heFine.Length - 1) / (max - min);
+        for (int i = 0; i < n; i++)
+        {
+            float v = values[i];
+            if (float.IsNaN(v) || float.IsInfinity(v))
+                continue;
+            _heFine[Mathf.Clamp((int)((v - min) * fineScale), 0, _heFine.Length - 1)]++;
+        }
+        int lowCount = n / 100, highCount = n - n / 100, acc = 0;
+        float lo = min, hi = max;
+        bool loSet = false;
+        for (int b = 0; b < _heFine.Length; b++)
+        {
+            acc += _heFine[b];
+            if (!loSet && acc >= lowCount) { lo = min + b / fineScale; loSet = true; }
+            if (acc >= highCount) { hi = min + (b + 1) / fineScale; break; }
+        }
+        float minSpan = Mathf.Max(minSpanC, 0.1f) / 100f;
+        if (hi - lo < minSpan)
+        {
+            float mid = 0.5f * (hi + lo);
+            lo = mid - 0.5f * minSpan;
+            hi = mid + 0.5f * minSpan;
+        }
+        // (no higher than the scene's own surfaces go, by the game's method the air + 8: people stand over it, near or far,
+        // and do not take the scene's part of the display as they come near)
+        hi = Mathf.Max(Mathf.Min(hi, (airC + 8f) / 100f), lo + 0.01f);
+        System.Array.Clear(_heCount, 0, HeBins);
+        float scale = HeBins / (hi - lo);
+        int inRange = 0;
+        for (int i = 0; i < n; i++)
+        {
+            float v = values[i];
+            if (float.IsNaN(v) || float.IsInfinity(v))
+                continue;
+            _heCount[Mathf.Clamp((int)((v - lo) * scale), 0, HeBins - 1)]++;
+            inRange++;
+        }
+        int plateau = Mathf.Max(1, 2 * inRange / HeBins);
+        float total = 0f;
+        for (int b = 0; b < HeBins; b++)
+            total += Mathf.Min(_heCount[b], plateau);
+        float run = 0f;
+        for (int b = 0; b < HeBins; b++)
+        {
+            float c = Mathf.Min(_heCount[b], plateau);
+            float level = (run + 0.5f * c) / Mathf.Max(total, 1f);
+            run += c;
+            _heTarget[b] = 0.75f * level + 0.25f * (b + 0.5f) / HeBins;
+        }
+        // followed over two seconds, as a real core's gain moves; the range only once it is off by more than 5 percent
+        // of its span (a still scene's statistics wander a little from frame to frame and must not move the display)
+        float k = instant || !_heValid ? 1f : 1f - Mathf.Exp(-Mathf.Max(dt, 0f) / 2f);
+        float dead = 0.05f * Mathf.Max(_heHi - _heLo, 1e-5f);
+        if (instant || !_heValid || Mathf.Abs(lo - _heLo) > dead || Mathf.Abs(hi - _heHi) > dead)
+        {
+            _heLo += (lo - _heLo) * k;
+            _heHi += (hi - _heHi) * k;
+        }
+        for (int b = 0; b < HeBins; b++)
+            _heLevels[b] += (_heTarget[b] - _heLevels[b]) * k;
+        _heValid = true;
+        if (_heLut == null)
+            _heLut = new Texture2D(HeBins, 1, TextureFormat.RFloat, false, true) { name = "Justachae F-PANO equalization", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        _heLut.SetPixelData(_heLevels, 0);
+        _heLut.Apply(false, false);
+        Shader.SetGlobalTexture(HeLutId, _heLut);
+        Shader.SetGlobalVector(HeRangeId, new Vector4(_heLo, 1f / Mathf.Max(_heHi - _heLo, 1e-5f), SceneShare, 1f / Mathf.Max(0.34f - _heHi, 0.02f)));
+    }
+
     internal static void Release()
     {
+        Free(ref _heSmall);
         Free(ref _heatHistA);
         Free(ref _heatHistB);
+        Free(ref _heHalf);
+        Free(ref _heQuarter);
         Free(ref _foliageWide);
         Free(ref _foliageWideAcross);
         Free(ref _depthHalf);
@@ -138,6 +245,8 @@ internal static class EnvgChain
                 Free(ref each);
             }
         _halves.Clear();
+        HeSmall = null;
+        _heValid = false;
         Free(ref _agcCoarse);
         Free(ref _agcMean);
         Free(ref _agcA);
@@ -263,7 +372,7 @@ internal static class EnvgChain
             // (the full heat shows whatever is colder than the air as the air: its sky goes no lower. The outline keeps the
             // sky's own cold, 25 under the air, as pass 14 makes it)
             cb.SetGlobalVector(UpEndsId, new Vector4((t.Lines ? t.Air - 25f : t.Air) / 100f, Mathf.Max(t.Air + 10f, 36f) / 100f, 0f, 0f));
-            t.Upscale!(cb, t.HeatRaw!, t.HistoryB!, SceneRange(t.Air), !_upscaleValid || !t.MotionReady);
+            t.Upscale!(cb, t.HeatRaw!, t.HistoryB!, HeRange, !_upscaleValid || !t.MotionReady);
             _upscaleValid = true;
             _heatHistoryValid = false;
             // from here on all is at the upscaled picture's size
@@ -309,8 +418,27 @@ internal static class EnvgChain
         if (!upscale)
             _upscaleValid = false;
         cb.SetGlobalFloat(SharpId, upscale ? 1f : 0f);
+        // the base layer for the fused display: the heat averaged over one surface (about three pixels), into alpha
+        // (for the fused display only: the lines read neither, nor is their histogram asked for)
+        if (t.HeatBase != null && !t.Lines)
+        {
+            if (!upscale)
+            {
+                Blur(cb, m, t.HistoryB, t.HeatBase, 3f * wide, fineWidth, fineHeight, t.Across!, true);
+                Step(cb, t.HeatBase, t.HistoryB, m, 30);
+            }
+            // and a small copy of the base for the histogram (read back to the CPU)
+            HeSmall = Ensure(ref _heSmall, HeWidth, HeHeight, RenderTextureFormat.RFloat, "Justachae F-PANO histogram source");
+            // averaged down in halving steps (a plain copy picked every few pixels, and as the view swayed the picked
+            // ones changed: the percentiles and the whole display breathed)
+            RenderTexture heHalf = Ensure(ref _heHalf, Mathf.Max(HeWidth * 2, 2), Mathf.Max(HeHeight * 2, 2), RenderTextureFormat.RFloat, "Justachae F-PANO histogram source, half");
+            RenderTexture heQuarter = Ensure(ref _heQuarter, Mathf.Max(HeWidth * 4, 4), Mathf.Max(HeHeight * 4, 4), RenderTextureFormat.RFloat, "Justachae F-PANO histogram source, quarter");
+            Step(cb, t.HeatBase, heQuarter);
+            Step(cb, heQuarter, heHalf);
+            Step(cb, heHalf, _heSmall);
+        }
         // the lines, for the modes that draw them. The fused pictures show the heat alone (the shader's pass 21 reads the
-        // heat, nothing of what follows): for them all this was worked out for nothing
+        // heat, its base and the equalization, nothing of what follows): for them all this was worked out for nothing
         if (t.Lines)
         {
             // the gain control: the picture's mean and spread over the surfaces only (the cold sky would set the scale and
