@@ -13,6 +13,7 @@ internal static partial class Lang
         ["F-PANO 热像轮廓 · 高级"] = "F-PANO thermal · advanced",
         ["ECOTI 夹式热像"] = "ECOTI clip-on thermal",
         ["ECOTI 夹式热像 · 高级"] = "ECOTI clip-on thermal · advanced",
+        ["高级"] = "advanced",   // the F12 group is translated piece by piece, split at " · "
         ["轮廓"] = "Outline",
         ["白热融合"] = "White hot fusion",
         ["黑热融合"] = "Black hot fusion",
