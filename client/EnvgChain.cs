@@ -420,12 +420,20 @@ internal static class EnvgChain
     private static RenderTexture[] Halves(int hw, int hh)
     {
         int key = hw * 65536 + hh;
-        if (!_halves.TryGetValue(key, out RenderTexture[] pair) || pair[0] == null || pair[1] == null)
+        if (!_halves.TryGetValue(key, out RenderTexture[] pair))
         {
-            RenderTexture? a = null, b = null;
-            pair = new[] { Ensure(ref a, hw, hh, RenderTextureFormat.ARGBFloat, "Justachae thermal wide blur, half size"),
-                           Ensure(ref b, hw, hh, RenderTextureFormat.ARGBFloat, "Justachae thermal wide blur, half size across") };
+            pair = new RenderTexture[2];
             _halves[key] = pair;
+        }
+        if (pair[0] == null || pair[1] == null)
+        {
+            // (each kept as soon as it is made: one put off to the next frame leaves the other in place, Warmup)
+            RenderTexture? a = pair[0];
+            Ensure(ref a, hw, hh, RenderTextureFormat.ARGBFloat, "Justachae thermal wide blur, half size");
+            pair[0] = a!;
+            RenderTexture? b = pair[1];
+            Ensure(ref b, hw, hh, RenderTextureFormat.ARGBFloat, "Justachae thermal wide blur, half size across");
+            pair[1] = b!;
         }
         return pair;
     }
@@ -489,10 +497,12 @@ internal static class EnvgChain
     {
         if (texture == null || texture.width != width || texture.height != height || texture.format != format)
         {
+            Warmup.Making(width, height, Warmup.Bytes(format), name);
             Free(ref texture);
             texture = new RenderTexture(width, height, 0, format) { name = name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             texture.Create();
             Blank(texture);
+            Warmup.Made();
         }
         return texture;
     }

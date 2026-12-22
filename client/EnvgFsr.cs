@@ -84,6 +84,9 @@ internal static class EnvgFsr
 
     private static void Make(ref RenderTexture? rt, int w, int h, GraphicsFormat format, string name, bool write = true, int mips = 1)
     {
+        if (rt != null && rt.IsCreated() && rt.width == w && rt.height == h && rt.graphicsFormat == format && rt.enableRandomWrite == write && rt.mipmapCount == mips)
+            return;
+        Warmup.Making(w, h, (int)UnityEngine.Experimental.Rendering.GraphicsFormatUtility.GetBlockSize(format), "FSR " + name);
         Free(ref rt);
         rt = new RenderTexture(w, h, 0, format, mips)
         {
@@ -91,6 +94,7 @@ internal static class EnvgFsr
             useMipMap = mips > 1, autoGenerateMips = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
         };
         rt.Create();
+        Warmup.Made();
     }
 
     private static void Free(ref RenderTexture? rt)
@@ -104,8 +108,10 @@ internal static class EnvgFsr
 
     private static void Sizes(int w, int h, int outW, int outH)
     {
-        if (_colour != null && _colour.IsCreated() && w == _w && h == _h && outW == _outW && outH == _outH)
+        // (all of them made: one put off to the next frame makes it come back here, the ones made kept, Warmup)
+        if (_sized && _colour != null && _colour.IsCreated() && w == _w && h == _h && outW == _outW && outH == _outH)
             return;
+        _sized = false;
         _w = w; _h = h; _outW = outW; _outH = outH;
         _frame = 0;
         Make(ref _colour, w, h, GraphicsFormat.R16G16B16A16_SFloat, "picture", false);
@@ -130,7 +136,9 @@ internal static class EnvgFsr
             Make(ref Locks[i], outW, outH, GraphicsFormat.R16G16_SFloat, "locks");
             Make(ref Luma[i], outW, outH, GraphicsFormat.R8G8B8A8_UNorm, "luma");
         }
+        _sized = true;
     }
+    private static bool _sized;
 
     private static void Clear(CommandBuffer cb, RenderTexture? rt)
     {

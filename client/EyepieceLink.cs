@@ -19,6 +19,7 @@ internal static class EyepieceLink
     // stays inside that tube's lens (its corners within the circle), not over the seam into the outer tube
     internal static readonly Vector2 FusedRect = new Vector2(0.68f, 0.52f);
     private static Func<int>? _claimedFrame;
+    internal static bool Bound => _claimedFrame != null;   // (K-3PS-C's eyepieces there to claim the device)
     private static Func<string?>? _claimedDevice;
     private static Func<Vector4>? _field;
     private static Func<float>? _deployed;

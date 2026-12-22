@@ -74,13 +74,16 @@ internal static class EnvgUpscaler
             RenderTexture? t = _was[i];
             if (t != null && t.width == heat.width && t.height == heat.height)
                 continue;
+            Warmup.Making(heat.width, heat.height, 4, "people were here");
             Free(t);
+            _was[i] = null;
             t = new RenderTexture(heat.width, heat.height, 0, RenderTextureFormat.RGHalf, RenderTextureReadWrite.Linear)
             {
                 name = "Justachae people were here", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave,
             };
             t.Create();
             _was[i] = t;
+            Warmup.Made();
         }
         RenderTexture before = _was[_wasNow]!;
         _wasNow = 1 - _wasNow;

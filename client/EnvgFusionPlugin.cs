@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.146";
+    public const string Version = "0.2.147";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -236,7 +236,11 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
     private void LateUpdate() => EnvgFusion.SetWhitePhosphor();
 
     // every plugin's assembly is loaded by now: K-3PS-C's eyepieces, if it is there
-    private void Start() => EyepieceLink.Bind();
+    private void Start()
+    {
+        EyepieceLink.Bind();
+        EnvgFusion.Preload();
+    }
 }
 
 internal static class EnvgFusion
@@ -452,7 +456,7 @@ internal static class EnvgFusion
         _screenHalf = new Vector2(halfW, halfH);
         Material!.SetVector(FieldId, new Vector4(halfW, halfH, 4f / Mathf.Max(height, 1), field > 0f ? 1f : 0f));
         // (over the screen: at its centre, faded as the right pod swings up)
-        float shown = EnvgPods.RightShown;
+        float shown = EnvgPods.RightShown * Warmup.Fade;
         Material.SetVector(FieldAtId, shown < 1f ? new Vector4(0.5f, 0.5f, shown, 1f) : Vector4.zero);
         // (no shift for the lens's place: the thermal picture lies exactly over the tube's; a shift by a fixed offset
         // doubled near things, the gun, where the per-pixel distance was guessed wrong)
@@ -583,6 +587,7 @@ internal static class EnvgFusion
 
     internal static void Update()
     {
+        Warmup.Watch(Active, "F-PANO");
         Camera? main = Active ? Camera.main : null;
         _main = main;
         if (main == null)
@@ -690,7 +695,7 @@ internal static class EnvgFusion
                 _tubeFrame = Time.frameCount;
                 MeasureBrightness(_main);
             }
-            if (EnvgFusionPlugin.Show?.Value == EnvgFusionPlugin.ShowI2 || EnvgPods.RightShown <= 0f)
+            if (EnvgFusionPlugin.Show?.Value == EnvgFusionPlugin.ShowI2 || EnvgPods.RightShown <= 0f || !Warmup.Ready)
                 return;
             Graphics.ExecuteCommandBuffer(_overlayDraw); EnvgChain.Ran = Time.frameCount;
             // Drawn the way SSAAImpl draws the frame: its target, the full output as the viewport (the camera's own is
@@ -751,7 +756,12 @@ internal static class EnvgFusion
     private static readonly int FieldAtId = Shader.PropertyToID("_EnvgFieldAt");
     internal static bool FuseInto(RenderTexture i2, RenderTexture dest)
     {
-        if (!Active || _main == null || _overlayDraw == null || Material == null || Edges == null || Picture == null || Ridge == null)
+        if (!Active || _main == null)
+            return false;
+        // (where the eyepieces put the device, noted before anything is shown: the thermal picture is sized for it)
+        _lastField = EyepieceLink.FieldInMainUv;
+        _lastFieldFrame = Time.frameCount;
+        if (_overlayDraw == null || Material == null || Edges == null || Picture == null || Ridge == null || !Warmup.Ready)
             return false;
         string show = EnvgFusionPlugin.Show?.Value ?? EnvgFusionPlugin.ShowOutline;
         // (the right pod swung up: its tube, the thermal module with it, is off)
@@ -791,7 +801,7 @@ internal static class EnvgFusion
         float share = EnvgFusionPlugin.ThermalField?.Value ?? 1f;
         Material.SetVector(FieldId, new Vector4(EyepieceLink.FusedRect.x * radius * share / aspect, EyepieceLink.FusedRect.y * radius * share, 4f / Mathf.Max(dest.height, 1), share > 0f ? 1f : 0f));
         // faded in as the device settles, and out as the right pod (with the thermal module) swings up
-        float settled = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, EyepieceLink.Deployed)) * EnvgPods.RightShown;
+        float settled = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1f, EyepieceLink.Deployed)) * EnvgPods.RightShown * Warmup.Fade;
         Material.SetVector(FieldAtId, new Vector4(at.x, at.y, settled, 1f));
         int pass = show == EnvgFusionPlugin.ShowFusion || show == EnvgFusionPlugin.ShowBlackHot ? 21 : 3;
         Material.SetVector(FusionId, new Vector4(show == EnvgFusionPlugin.ShowBlackHot ? -1f : 1f, 0.85f, 0f, 0f));
@@ -1197,6 +1207,32 @@ internal static class EnvgFusion
     }
     internal static Shader? BundleShader(string name) => LoadBundle() && _bundleShaders.TryGetValue(name, out Shader shader) ? shader : null;
 
+    // At load (the menu): the bundle read and its shaders readied, not on the first flip-down in a raid.
+    internal static void Preload()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool loaded = EnsureMaterial();
+        double loadMs = clock.Elapsed.TotalMilliseconds;
+        int count = 0;
+        if (loaded)
+        {
+            var set = new ShaderVariantCollection();
+            foreach (Shader? shader in new[] { _shader, _i2Shader, _bodyMaterial != null ? _bodyMaterial.shader : null, EnvgUpscaler.Shader })
+            {
+                if (shader == null)
+                    continue;
+                foreach (PassType type in new[] { PassType.Normal, PassType.Deferred, PassType.ForwardBase, PassType.ShadowCaster })
+                {
+                    try { set.Add(new ShaderVariantCollection.ShaderVariant(shader, type)); }
+                    catch (System.ArgumentException) { }   // (no such pass in it)
+                }
+            }
+            count = set.variantCount;
+            set.WarmUp();
+        }
+        EnvgFusionPlugin.Log?.LogInfo("F-PANO: shaders " + (loaded ? "loaded in " + loadMs.ToString("F1") + " ms, " + count + " variants readied in " + (clock.Elapsed.TotalMilliseconds - loadMs).ToString("F1") + " ms" : "not loaded") + " at load");
+    }
+
     private static bool EnsureMaterial()
     {
         if (Material != null)
@@ -1342,10 +1378,12 @@ internal static class EnvgFusion
     {
         if (texture == null || texture.width != width || texture.height != height || texture.format != format)
         {
+            Warmup.Making(width, height, Warmup.Bytes(format), name);   // (may put it off to the next frame: Warmup)
             Free(ref texture);
             texture = new RenderTexture(width, height, depth, format) { name = name, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
             texture.Create();
             EnvgChain.Blank(texture);
+            Warmup.Made();
         }
         return texture;
     }
@@ -1373,11 +1411,20 @@ internal static class EnvgFusion
         }
         try
         {
+            Warmup.Budgeted = true;
             RenderThermal(_main);
+        }
+        catch (Warmup.NotYetException)
+        {
+            // (more to make next frame: the thermal picture not shown till then)
         }
         catch (System.Exception e)
         {
             EnvgFusionPlugin.Log?.LogWarning("F-PANO thermal render failed: " + e);
+        }
+        finally
+        {
+            Warmup.Budgeted = false;
         }
     }
 
@@ -1419,6 +1466,15 @@ internal static class EnvgFusion
         }
         else
             Oversample = Mathf.Clamp(EnvgFusionPlugin.RenderScale?.Value ?? 1, 1, 2);
+        // With K-3PS-C's eyepieces: nothing sized until they have shown where the device's rectangle is, or everything
+        // is made at the screen's size and straight after again at the rectangle's (twice the stutter, the first time
+        // and on another device). At most 1.5 s, in case they don't show it.
+        if (EyepieceLink.Bound && Warmup.SinceFlip < 1.5f && (Picture == null || (_cropKeptFor != null && !ReferenceEquals(_cropKeptFor, WornDevice)))
+            && (!EyepieceLink.ClaimedRecently || Time.frameCount - _lastFieldFrame > 2 || _lastField.z <= 0f))
+        {
+            Warmup.Waiting();
+            return;
+        }
         _cropPrev = _crop;
         _crop = CropFor(fullWidth, fullHeight);
         Shader.SetGlobalVector(CropId, _crop);
@@ -1468,6 +1524,14 @@ internal static class EnvgFusion
         Ensure(ref Glow, Mathf.Max(outWidth / 4, 16), Mathf.Max(outHeight / 4, 16), 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO line glow, quarter size");   // (wide and smooth: a quarter of the size)
         Ensure(ref LocalSquare, outWidth, outHeight, 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO heat squared");
         Ensure(ref LocalMoments, Mathf.Max(outWidth / 4, 16), Mathf.Max(outHeight / 4, 16), 0, RenderTextureFormat.ARGBFloat, "Justachae F-PANO local moments, quarter size");   // (wide and smooth: a quarter of the size)
+        // (the latency's ring made here with the rest, within the budget, not on the first frame it is shown)
+        if ((EnvgFusionPlugin.Latency?.Value ?? 40f) > 0f)
+            for (int r = 0; r < RingSize; r++)
+            {
+                Ensure(ref _ringRidge[r], Ridge.width, Ridge.height, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO lines, delayed");
+                Ensure(ref _ringGlow[r], Glow.width, Glow.height, 0, RenderTextureFormat.RHalf, "Justachae F-PANO glow, delayed");
+                Ensure(ref _ringHeat[r], HistoryB.width, HistoryB.height, 0, RenderTextureFormat.ARGBHalf, "Justachae F-PANO heat, delayed");
+            }
 
         {
             // the main camera's own frame, the only one drawn
@@ -1521,6 +1585,7 @@ internal static class EnvgFusion
 
         EnvgChain.SetLook(Material!, ChainInput(width, height));
         FillOverlay(width, height);
+        Warmup.Rendered();
         if (!_loggedRender)
         {
             _loggedRender = true;
