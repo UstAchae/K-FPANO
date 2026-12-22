@@ -30,6 +30,7 @@ internal static class EnvgUpscaler
     private const int Apart = 10;               // frames
     private static int _othersMade = -1000, _oursMade = -1000, _inW, _inH, _outW, _outH;
     private static bool _remake;
+    private static int _askedAt = -1;   // the frame the present upscaler was asked for
     private static readonly AccessTools.FieldRef<DLSSWrapper, int> Handle = AccessTools.FieldRefAccess<DLSSWrapper, int>("_dlssHandle");
     private static readonly AccessTools.FieldRef<DLSSWrapper, System.Collections.Generic.List<int>> ToRelease =
         AccessTools.FieldRefAccess<DLSSWrapper, System.Collections.Generic.List<int>>("_dlssHandlesToRelease");
@@ -211,12 +212,22 @@ internal static class EnvgUpscaler
         }
         if (_dlss == null || _material == null)
             return;
+        int handleBefore = Handle(_dlss);
         if (_remake || Handle(_dlss) == -1 || heat.width != _inW || heat.height != _inH || result.width != _outW || result.height != _outH)
         {
             if (Time.frameCount - _othersMade < Apart)
             {
                 cb.Blit(heat, result);          // (the few frames until it may be made)
                 return;
+            }
+            // One asked for but never run (the chain's buffer, which makes it, not run since: the thermal picture not yet
+            // shown, Warmup): the library never made it, and releasing it crashed the game (ReleaseFeature on nothing, the
+            // user's raid of 2026-12-22 16:04). Forgotten instead of released.
+            if (Handle(_dlss) != -1 && EnvgChain.Ran < _askedAt)
+            {
+                Handle(_dlss) = -1;
+                _remake = false;
+                EnvgChain.Note?.Invoke("thermal picture's DLSS asked for again at new sizes before the first was ever run: the first forgotten, not released");
             }
             if (_remake && Handle(_dlss) != -1)
             {
@@ -234,6 +245,8 @@ internal static class EnvgUpscaler
         People(cb, _material, heat);
         _dlss.CopyDepthMotion(heat, result, DLSSWrapper.DEPTH_COPY_MODE.NO_MODIFICATION, cb);
         _dlss.OnRenderImage(heat, result, false, Jitter, cb);
+        if (Handle(_dlss) != handleBefore)
+            _askedAt = Time.frameCount;   // (made when this buffer runs)
         if (!_noted)
         {
             _noted = true;

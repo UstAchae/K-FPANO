@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.148";
+    public const string Version = "0.2.149";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1468,9 +1468,11 @@ internal static class EnvgFusion
             Oversample = Mathf.Clamp(EnvgFusionPlugin.RenderScale?.Value ?? 1, 1, 2);
         // With K-3PS-C's eyepieces: nothing sized until they have shown where the device's rectangle is, or everything
         // is made at the screen's size and straight after again at the rectangle's (twice the stutter, the first time
-        // and on another device). At most 1.5 s, in case they don't show it.
-        if (EyepieceLink.Bound && Warmup.SinceFlip < 1.5f && (Picture == null || (_cropKeptFor != null && !ReferenceEquals(_cropKeptFor, WornDevice)))
-            && (!EyepieceLink.ClaimedRecently || Time.frameCount - _lastFieldFrame > 2 || _lastField.z <= 0f))
+        // and on another device). Till the device is all the way down, too: on its way the eyepieces' field is the glass as
+        // the eye sees it from afar (radius 0.03 of the screen), and the picture was sized to that (128x128), then made anew.
+        // At most 3 s, in case they don't show it.
+        if (EyepieceLink.Bound && Warmup.SinceFlip < 3f && (Picture == null || (_cropKeptFor != null && !ReferenceEquals(_cropKeptFor, WornDevice)))
+            && (!EyepieceLink.ClaimedRecently || Time.frameCount - _lastFieldFrame > 2 || _lastField.z <= 0f || EyepieceLink.Deployed < 0.99f))
         {
             Warmup.Waiting();
             return;
