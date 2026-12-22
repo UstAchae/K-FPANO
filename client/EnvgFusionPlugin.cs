@@ -25,12 +25,16 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.140";
+    public const string Version = "0.2.141";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
     internal static ManualLogSource? Log;
     internal static ConfigEntry<bool>? On, WhitePhosphor;
+    private const float ContrastFullTravel = 2.5f;
+    private static float _contrastLive = -1f;   // the contrast while it is being turned (saved when it settles)
+    internal static float ContrastShownUntil;   // the contrast bar shows while it changes and for a moment after
+    internal static float ContrastNow => _contrastLive >= 0f ? _contrastLive : OutlineContrast?.Value ?? 1f;
     internal static ConfigEntry<float>? OutlineContrast, GrassAmount, ThermalField, Latency, MinSpread, BodyHeat, ShapeNeedsHeat, Washout, LineWidth, Brightness, Amount, TubeBrightness, Softness, Glow, Smoothing, AirTemperature, I2Noise, HeatEdges, GeometryEdges, Declutter, LocalContrast;
     // the thermal picture's pixels to a degree (no setting any more). 24 from 16 at the user's word ("提高到 1.5 倍",
     // 2026-12-19); what is counted in pixels keeps its look by EnvgChain's Grain
@@ -61,7 +65,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
             new ConfigDescription("轮廓模式里，草比地面冷多少（°C）：草丛和草地边缘（路边、空地）的线由此而来。越大线越多越亮；0 是没有草的线（原版方法本来的样子）。",
                 new AcceptableValueRange<float>(0f, 5f), new ConfigurationManagerAttributes { Order = 8 }));
         OutlineContrast = JustachaeSettings.Bind(this, Section, "轮廓对比度", 1f,
-            new ConfigDescription("轮廓模式里，一条边两侧至少差多少度才画线：1 是所有的线（原来的样子）；越低，温差小的线（草、地面、墙）越先消失，最低 0 时两侧要差 8°C 以上，大多只剩人。游戏里用 ALT + ↑/↓ 调，每下 0.1。", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { Order = 7 }));
+            new ConfigDescription("轮廓模式里，一条边两侧至少差多少度才画线：1 是所有的线（原来的样子）；越低，温差小的线（草、地面、墙）越先消失，最低 0 时两侧要差 8°C 以上，大多只剩人。游戏里用 ALT + ↑/↓ 调：点一下微调，按住连续变化（从头到尾约 2.5 秒），调节时目镜热像框里靠右边显示 CONTRAST 竖条。", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { Order = 7 }));
         ContrastUp = JustachaeSettings.Bind(this, Section, "轮廓对比度 +", new BepInEx.Configuration.KeyboardShortcut(KeyCode.UpArrow, KeyCode.LeftAlt),
             new ConfigDescription("调高轮廓对比度（更多线）。", null, new ConfigurationManagerAttributes { Order = 7 }));
         ContrastDown = JustachaeSettings.Bind(this, Section, "轮廓对比度 -", new BepInEx.Configuration.KeyboardShortcut(KeyCode.DownArrow, KeyCode.LeftAlt),
@@ -173,10 +177,25 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         // ← →: the device's modes (not while a menu, the inventory or the map has the cursor)
         if (EnvgFusion.Active && Show != null && !Cursor.visible)
         {
-            // Alt + up/down: the outline's contrast, a tenth a press
-            int contrast = ContrastUp != null && ContrastUp.Value.IsDown() ? 1 : ContrastDown != null && ContrastDown.Value.IsDown() ? -1 : 0;
-            if (contrast != 0 && OutlineContrast != null)
-                OutlineContrast.Value = Mathf.Clamp01(Mathf.Round(OutlineContrast.Value * 10f + contrast) / 10f);
+            // Alt + up/down: the outline's contrast, as the gain: a tap nudges it, held it runs (end to end in
+            // ContrastFullTravel); its bar shows while it changes and a moment after
+            if (OutlineContrast != null)
+            {
+                bool cUp = ContrastUp != null && ContrastUp.Value.IsPressed(), cDown = ContrastDown != null && ContrastDown.Value.IsPressed();
+                bool cTapUp = ContrastUp != null && ContrastUp.Value.IsDown(), cTapDown = ContrastDown != null && ContrastDown.Value.IsDown();
+                if (cUp || cDown || cTapUp || cTapDown)
+                {
+                    float change = (cTapUp ? 0.05f : 0f) - (cTapDown ? 0.05f : 0f) + ((cUp ? 1f : 0f) - (cDown ? 1f : 0f)) * Time.unscaledDeltaTime / ContrastFullTravel;
+                    // saved only when it settles (the config file is written on every change)
+                    _contrastLive = Mathf.Clamp01(ContrastNow + change);
+                    ContrastShownUntil = Time.unscaledTime + 2.5f;
+                }
+                else if (_contrastLive >= 0f)
+                {
+                    OutlineContrast.Value = _contrastLive;
+                    _contrastLive = -1f;
+                }
+            }
             int step = alt || ClipOnLink.TakesModeArrows ? 0 : NextMode != null && NextMode.Value.IsDown() ? 1 : PreviousMode != null && PreviousMode.Value.IsDown() ? -1 : 0;
             if (step != 0)
             {
@@ -609,7 +628,7 @@ internal static class EnvgFusion
         t.MinSpread = EnvgFusionPlugin.MinSpread?.Value ?? 3f;
         t.NativeMethod = true;   // the game's own method (the T-7's), the only one
         t.GrassGain = EnvgFusionPlugin.GrassAmount?.Value ?? 2f;
-        t.LineMinDiff = (1f - (EnvgFusionPlugin.OutlineContrast?.Value ?? 1f)) * 8f;
+        t.LineMinDiff = (1f - EnvgFusionPlugin.ContrastNow) * 8f;
         // the grass from our model joins the game's method in the outline mode only
         t.NativeGrass = EnvgFusionPlugin.Show?.Value == EnvgFusionPlugin.ShowOutline;
         return t;
@@ -818,7 +837,7 @@ internal static class EnvgFusion
     // maker's picture through the eyepiece), just inside the thermal picture's top edge ----
     private static readonly int HudId = Shader.PropertyToID("_FpanoHud");
     private static readonly int HudBId = Shader.PropertyToID("_FpanoHudB");
-    private static readonly int GainBarId = Shader.PropertyToID("_FpanoGain");
+    private static readonly int GainBarId = Shader.PropertyToID("_FpanoGain"), BarKindId = Shader.PropertyToID("_FpanoBarKind");
     private static bool _loggedHeading;
     private static void DrawHeading(CommandBuffer cb, Vector4 at, RenderTexture dest, float settled, float halfHeight, float halfWidth)
     {
@@ -836,7 +855,15 @@ internal static class EnvgFusion
         // the I2 gain bar while the gain changes and a moment after (the level the tubes have now)
         if (Time.unscaledTime < EnvgFusionPlugin.GainShownUntil)
         {
+            cb.SetGlobalVector(BarKindId, Vector4.zero);
             cb.SetGlobalVector(GainBarId, new Vector4(at.x - halfWidth, at.y, halfHeight, I2Gain));
+            cb.DrawMesh(_fuseQuad, Matrix4x4.identity, Material, 0, 24);
+        }
+        // the outline's contrast bar at the right edge, the same way, while it is turned and a moment after
+        if (Time.unscaledTime < EnvgFusionPlugin.ContrastShownUntil)
+        {
+            cb.SetGlobalVector(BarKindId, new Vector4(1f, 0f, 0f, 0f));
+            cb.SetGlobalVector(GainBarId, new Vector4(at.x + halfWidth, at.y, halfHeight, EnvgFusionPlugin.ContrastNow));
             cb.DrawMesh(_fuseQuad, Matrix4x4.identity, Material, 0, 24);
         }
         if (!_loggedHeading)

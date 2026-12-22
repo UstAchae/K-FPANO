@@ -1328,7 +1328,9 @@ Shader "Justachae/FPANO/Outline"
             #pragma target 3.0
             float4 _FpanoGain;   // x: the thermal picture's left edge (uv), y: its centre (uv), z: its half height (uv),
                                  // w: the gain (below 0: not shown)
-            static const float Label[7] = { 6, 91, 0, 61, 119, 6, 55 };   // I 2 (space) G A I N
+            float4 _FpanoBarKind;   // x: 0 the gain at the left edge, 1 the outline's contrast at the right edge (x: that edge)
+            static const float Label[8] = { 6, 91, 0, 61, 119, 6, 55, 0 };   // I 2 (space) G A I N
+            static const float LabelC[8] = { 57, 63, 55, 120, 80, 119, 109, 120 };   // C O N T R A S T
             float4 fragGainBar(v2f i) : SV_Target
             {
                 if (_FpanoGain.w < 0.0 || _FpanoHudB.z <= 0.0)
@@ -1337,11 +1339,12 @@ Shader "Justachae/FPANO/Outline"
                 float2 p = float2(i.uv.x * _FpanoHud.w, i.uv.y) * H;   // pixels
                 float halfH = _FpanoGain.z * H;
                 float ts = max(10.0, 0.104 * halfH), lw = max(1.0, 0.07 * ts);
-                float gx = _FpanoGain.x * _FpanoHud.w * H + 0.9 * ts;
+                bool right = _FpanoBarKind.x > 0.5;
+                float gx = _FpanoGain.x * _FpanoHud.w * H + (right ? -0.9 : 0.9) * ts;
                 float cy = _FpanoGain.y * H;
                 float gTop = cy + 0.55 * halfH, gBottom = cy - 0.45 * halfH;
                 float gw = 0.32 * ts, gMid = 0.5 * (gTop + gBottom), gHalf = 0.5 * (gTop - gBottom);
-                if (p.x < gx - gw - 2.0 * ts || p.x > gx + 5.0 * ts || p.y < gBottom - 2.5 * ts || p.y > gTop + 2.0 * ts)
+                if (p.x < gx - 6.0 * ts || p.x > gx + 6.0 * ts || p.y < gBottom - 2.5 * ts || p.y > gTop + 2.0 * ts)
                     return float4(0, 0, 0, 1);
                 float sd = boxSd(p, float2(gx, gTop), float2(gw, 0.5 * lw));
                 sd = max(sd, boxSd(p, float2(gx, gBottom), float2(gw, 0.5 * lw)));
@@ -1352,11 +1355,13 @@ Shader "Justachae/FPANO/Outline"
                     sd = max(sd, boxSd(p, float2(gx, gBottom + 2.0 * lw + 0.5 * filled), float2(gw - 2.0 * lw, 0.5 * filled)));
                 // the label, glyphs half the em high
                 float gh = 0.5 * ts, adv = 0.8 * gh;
-                float2 at = float2(gx - gw, gBottom - 1.2 * ts);
-                [unroll] for (int k = 0; k < 7; k++)
+                // (the contrast's label ends at the bar's right side, inside the picture)
+                float2 at = right ? float2(gx + gw - 7.6 * adv, gBottom - 1.2 * ts) : float2(gx - gw, gBottom - 1.2 * ts);
+                [unroll] for (int k = 0; k < 8; k++)
                 {
-                    if (Label[k] > 0.5)
-                        sd = max(sd, 0.09 * gh - glyphDist((p - at - float2(k * adv, 0.0)) / gh, Label[k]) * gh);
+                    float g = right ? LabelC[k] : Label[k];
+                    if (g > 0.5)
+                        sd = max(sd, 0.09 * gh - glyphDist((p - at - float2(k * adv, 0.0)) / gh, g) * gh);
                 }
                 float2 l = hudLight(sd, max(0.22 * ts, 0.5));
                 float3 yellow = float3(1.0, 214.0 / 255.0, 110.0 / 255.0);
