@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.136";
+    public const string Version = "0.2.131";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -379,27 +379,6 @@ internal static class EnvgFusion
     private static readonly int SceneUnderId = Shader.PropertyToID("_EnvgScene");
     private static readonly int WashoutId = Shader.PropertyToID("_EnvgWashout");
     private static bool _loggedScene;
-    private static bool _hePending;
-    private static float _heLastTime;
-
-    // the fused display's equalization, from the small picture of this frame read back (a frame or two later)
-    private static void RequestHistogram()
-    {
-        string show = EnvgFusionPlugin.Show?.Value ?? "";
-        if (_hePending || EnvgChain.HeSmall == null || !SystemInfo.supportsAsyncGPUReadback
-            || (show != EnvgFusionPlugin.ShowFusion && show != EnvgFusionPlugin.ShowBlackHot))
-            return;
-        _hePending = true;
-        AsyncGPUReadback.Request(EnvgChain.HeSmall, 0, TextureFormat.RFloat, request =>
-        {
-            _hePending = false;
-            if (request.hasError)
-                return;
-            float now = Time.unscaledTime;
-            EnvgChain.BuildLut(request.GetData<float>(), (EnvgFusionPlugin.MinSpread?.Value ?? 3f) * 4f, EnvgFusionPlugin.AirTemperature?.Value ?? 15f, now - _heLastTime, false);
-            _heLastTime = now;
-        });
-    }
     private static readonly int FusionId = Shader.PropertyToID("_EnvgFusion");
 
     // a mode switched: the thermal picture starts anew (no lines or history from before)
@@ -668,7 +647,6 @@ internal static class EnvgFusion
             if (EnvgFusionPlugin.Show?.Value == EnvgFusionPlugin.ShowI2 || EnvgPods.RightShown <= 0f)
                 return;
             Graphics.ExecuteCommandBuffer(_overlayDraw); EnvgChain.Ran = Time.frameCount;
-            RequestHistogram();
             // Drawn the way SSAAImpl draws the frame: its target, the full output as the viewport (the camera's own is
             // still the smaller render size here) and its full-screen mesh, flipped as it flips it.
             string show = EnvgFusionPlugin.Show?.Value ?? EnvgFusionPlugin.ShowOutline;
@@ -738,7 +716,6 @@ internal static class EnvgFusion
             // the chain and the latency ring move on once a frame, however many times the eyepieces ask
             _fusedFrame = Time.frameCount;
             Graphics.ExecuteCommandBuffer(_overlayDraw); EnvgChain.Ran = Time.frameCount;
-            RequestHistogram();
             DelayThermal(show);
         }
         if (_fuseQuad == null)
@@ -1578,58 +1555,6 @@ internal static class EnvgFusion
     }
 
     private static Vector4 Palm(Transform? palm) => palm != null ? new Vector4(palm.position.x, palm.position.y, palm.position.z, 1f) : Vector4.zero;
-    // Machines warm in the thermal picture (the user's, 2026-12-22: "热融合里的 BTR 不发热也不对", the plane and the drop
-    // too). The game's own method gives them the colour of their paint, as cold as a wall. Drawn into the same mask as
-    // people: the BTR (its engine runs all raid and warms the hull through), the airdrop's plane (its engines, against the
-    // cold sky) and a landed crate's burning flare; the crate itself is the air's own. From the game world's own
-    // references, each one's renderers collected once.
-    private const float BtrWarm = 0.7f, PlaneWarm = 0.8f, FlareWarm = 1f;
-    private static readonly Dictionary<GameObject, Renderer[]> _machineParts = new Dictionary<GameObject, Renderer[]>();
-
-    private static void DrawMachines(CommandBuffer cb, EFT.GameWorld world, ref int drawn)
-    {
-        if (world == null)
-            return;
-        EFT.Vehicle.BTRView? btr = world.BtrController?.BtrView;
-        if (btr != null)
-            DrawMachine(cb, btr.gameObject, BtrWarm, "BTR", ref drawn);
-        List<EFT.SynchronizableObjects.SynchronizableObject>? active = world.SynchronizableObjectLogicProcessor?._activeSynchronizableObjects;
-        if (active == null)
-            return;
-        foreach (EFT.SynchronizableObjects.SynchronizableObject thing in active)
-        {
-            if (thing == null || !thing.gameObject.activeInHierarchy)
-                continue;
-            if (thing is EFT.SynchronizableObjects.AirplaneSynchronizableObject)
-                DrawMachine(cb, thing.gameObject, PlaneWarm, "airdrop plane", ref drawn);
-            else if (thing is EFT.SynchronizableObjects.AirdropSynchronizableObject drop && drop.AirdropFlare != null && drop.AirdropFlare.activeInHierarchy)
-                DrawMachine(cb, drop.AirdropFlare, FlareWarm, "airdrop flare", ref drawn);
-        }
-    }
-
-    private static void DrawMachine(CommandBuffer cb, GameObject machine, float warm, string what, ref int drawn)
-    {
-        if (_machineParts.Count > 16)
-            _machineParts.Clear();
-        if (!_machineParts.TryGetValue(machine, out Renderer[] parts) || System.Array.Exists(parts, r => r == null))
-        {
-            parts = machine.GetComponentsInChildren<Renderer>(true);
-            _machineParts[machine] = parts;
-            EnvgFusionPlugin.Log?.LogInfo("ENVG body heat: " + what + " warm in the heat mask (" + parts.Length + " renderers, " + warm.ToString("F2") + " of the way from the air to skin)");
-        }
-        cb.SetGlobalVector(BodyPartId, new Vector4(warm, 0f, 0f, 0f));
-        foreach (Renderer renderer in parts)
-        {
-            if (renderer == null || !renderer.enabled || !renderer.isVisible || !renderer.gameObject.activeInHierarchy
-                || renderer is ParticleSystemRenderer || renderer is LineRenderer || renderer is TrailRenderer)
-                continue;
-            int subs = renderer.sharedMaterials.Length;
-            for (int sub = 0; sub < subs; sub++)
-                cb.DrawRenderer(renderer, _bodyMaterial, sub, 0);
-            drawn++;
-        }
-    }
-
     private static void DrawWorn(CommandBuffer cb, EFT.Player owner, Worn worn, bool byPart, ref int drawn)
     {
         if (byPart)
@@ -1751,8 +1676,7 @@ internal static class EnvgFusion
         cb.SetRenderTarget(BodyTempId, BuiltinRenderTextureType.CameraTarget);
         cb.ClearRenderTarget(false, true, Color.clear);
         int drawn = 0;
-        // (the parts of a person apart in every mode: as one heat, plates and rifle showed as hot as the face, and in the
-        // outline modes the folds and the gear had no lines at all, the user's, 2026-12-22)
+        // (the parts of a person apart in every mode: as one heat, plates and rifle showed as hot as the face)
         const bool byPart = true;
         TrackDeaths(players);
         foreach (EFT.Player player in players)
@@ -1776,8 +1700,6 @@ internal static class EnvgFusion
             // (your own hands and sleeves stay one heat: they are a blur before the goggle's lens)
             DrawWorn(cb, player, worn, byPart && !player.IsYourPlayer, ref drawn);
         }
-        // the machines the thermal sees warm (the BTR, the airdrop's plane, a landed crate's flare)
-        DrawMachines(cb, Comfort.Common.Singleton<EFT.GameWorld>.Instance, ref drawn);
         // the dead, cooling: their warmth falls toward the air after death (Newton's law), the mask holds how warm
         if (_corpses.Count > 0)
         {

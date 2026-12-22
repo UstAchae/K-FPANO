@@ -150,16 +150,6 @@ public static class EnvgPreview
         m.SetVector("_EnvgWashout", new Vector4(frame.TryGetValue("washout", out float wo) ? wo : 1f, 0f, 0f, 0f));
         m.SetTexture("_EnvgHeatView", t.HistoryB);
 
-        // the histogram from the small picture, read back at once
-        if (EnvgChain.HeSmall != null)
-        {
-            RenderTexture.active = EnvgChain.HeSmall;
-            var small = new Texture2D(EnvgChain.HeSmall.width, EnvgChain.HeSmall.height, TextureFormat.RFloat, false, true);
-            small.ReadPixels(new Rect(0, 0, small.width, small.height), 0, 0);
-            small.Apply();
-            RenderTexture.active = null;
-            EnvgChain.BuildLut(small.GetPixelData<float>(0), t.MinSpread * 4f, 15f, 0f, true);
-        }
         bool display = File.Exists(Path.Combine(dump, "screen.raw"));   // the game's own frame: display values already
         _displayGain = 1f;
         string finalPath = Path.Combine(dump, "final.png");
