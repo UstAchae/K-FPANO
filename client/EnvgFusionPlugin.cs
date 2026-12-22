@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.135";
+    public const string Version = "0.2.136";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -1630,13 +1630,6 @@ internal static class EnvgFusion
         }
     }
 
-    // In the outline modes every part brought most of the way to the skin's warmth: with the parts as they are a man's
-    // outline was as weak as the grass's and the trees' (the rifle 8% of the way from the air to the skin, plates 22%);
-    // lifted, the coldest part stands 63% of the way off the air and the parts still differ, by 40% of what they did,
-    // so the folds and the gear keep their lines (the user's choice, 2026-12-22, between one heat and the parts apart).
-    private const float OutlineLift = 0.6f;
-    private static float Lifted(float warm) => LinesShown ? OutlineLift + (1f - OutlineLift) * warm : warm;
-
     private static void DrawWorn(CommandBuffer cb, EFT.Player owner, Worn worn, bool byPart, ref int drawn)
     {
         if (byPart)
@@ -1656,7 +1649,7 @@ internal static class EnvgFusion
             if (!owner.IsYourPlayer && TakenOff(renderer, owner))
                 continue;
             if (byPart)
-                cb.SetGlobalVector(BodyPartId, new Vector4(Lifted(worn.Warm[k]), worn.Own[k] ? 1f : 0f, 0f, 0f));
+                cb.SetGlobalVector(BodyPartId, new Vector4(worn.Warm[k], worn.Own[k] ? 1f : 0f, 0f, 0f));
             int subs = renderer.sharedMaterials.Length;
             for (int sub = 0; sub < subs; sub++)
                 cb.DrawRenderer(renderer, _bodyMaterial, sub, 0);
