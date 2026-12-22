@@ -199,7 +199,7 @@ internal static class FpanoLights
     {
         var left = EnvgFusionPlugin.LeftLight;
         var right = EnvgFusionPlugin.RightLight;
-        bool l = left != null && left.Value.IsDown(), r = right != null && right.Value.IsDown();
+        bool l = left != null && KeyCheck.Down(left.Value), r = right != null && KeyCheck.Down(right.Value);
         if (!l && !r || Cursor.visible || ClipOnLink.TakesModeArrows)
             return;
         try

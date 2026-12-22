@@ -25,7 +25,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
 {
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.142";
+    public const string Version = "0.2.143";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -181,8 +181,8 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
             // ContrastFullTravel); its bar shows while it changes and a moment after
             if (OutlineContrast != null)
             {
-                bool cUp = ContrastUp != null && ContrastUp.Value.IsPressed(), cDown = ContrastDown != null && ContrastDown.Value.IsPressed();
-                bool cTapUp = ContrastUp != null && ContrastUp.Value.IsDown(), cTapDown = ContrastDown != null && ContrastDown.Value.IsDown();
+                bool cUp = ContrastUp != null && KeyCheck.Held(ContrastUp.Value), cDown = ContrastDown != null && KeyCheck.Held(ContrastDown.Value);
+                bool cTapUp = ContrastUp != null && KeyCheck.Down(ContrastUp.Value), cTapDown = ContrastDown != null && KeyCheck.Down(ContrastDown.Value);
                 if (cUp || cDown || cTapUp || cTapDown)
                 {
                     float change = (cTapUp ? 0.05f : 0f) - (cTapDown ? 0.05f : 0f) + ((cUp ? 1f : 0f) - (cDown ? 1f : 0f)) * Time.unscaledDeltaTime / ContrastFullTravel;
@@ -196,7 +196,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
                     _contrastLive = -1f;
                 }
             }
-            int step = alt || ClipOnLink.TakesModeArrows ? 0 : NextMode != null && NextMode.Value.IsDown() ? 1 : PreviousMode != null && PreviousMode.Value.IsDown() ? -1 : 0;
+            int step = alt || ClipOnLink.TakesModeArrows ? 0 : NextMode != null && KeyCheck.Down(NextMode.Value) ? 1 : PreviousMode != null && KeyCheck.Down(PreviousMode.Value) ? -1 : 0;
             if (step != 0)
             {
                 int at = System.Array.IndexOf(Modes, Show.Value);
@@ -208,8 +208,8 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
             if (I2Level != null)
             {
                 bool mine = !ClipOnLink.TakesArrows && !alt;   // aiming through a night-vision clip-on: the arrows turn its knob, not ours
-                bool up = mine && GainUp != null && GainUp.Value.IsPressed(), down = mine && GainDown != null && GainDown.Value.IsPressed();
-                bool tapUp = mine && GainUp != null && GainUp.Value.IsDown(), tapDown = mine && GainDown != null && GainDown.Value.IsDown();
+                bool up = mine && GainUp != null && KeyCheck.Held(GainUp.Value), down = mine && GainDown != null && KeyCheck.Held(GainDown.Value);
+                bool tapUp = mine && GainUp != null && KeyCheck.Down(GainUp.Value), tapDown = mine && GainDown != null && KeyCheck.Down(GainDown.Value);
                 float change = (tapUp ? 0.03f : 0f) - (tapDown ? 0.03f : 0f) + ((up ? 1f : 0f) - (down ? 1f : 0f)) * Time.unscaledDeltaTime / GainFullTravel;
                 if (up || down || tapUp || tapDown)
                 {
