@@ -18,14 +18,18 @@ namespace EnvgFusion;
 // place and view; a shader smooths it, finds its edges and a second camera of ours adds them in amber onto the
 // finished screen, after everything the main camera does (night vision, BRNVG, post-processing, upscaling), as the
 // goggle's OLED overlay adds its picture to the tube's.
-[BepInPlugin(Guid, Name, Version)]
-[BepInDependency("justachae.thirdpersoncamera", BepInDependency.DependencyFlags.SoftDependency)]
-[BepInDependency(JustachaeSettings.HostGuid, BepInDependency.DependencyFlags.SoftDependency)]
-public sealed class EnvgFusionPlugin : BaseUnityPlugin
+public sealed class EnvgFusionPlugin : MonoBehaviour
 {
+    // Started by the trader Justachae's client plugin, the one plugin BepInEx sees (the user's, 2026-12-22: "Justachae 是一个
+    // 模组，只应该看到 Justachae"): its log, and this part's own old config file, read once for settings saved there
+    // before they moved under Justachae.
+    private ManualLogSource Logger { get { return _logger ?? (_logger = BepInEx.Logging.Logger.CreateLogSource("Justachae")); } }
+    private ManualLogSource? _logger;
+    internal ConfigFile Config { get { return _config ?? (_config = new ConfigFile(System.IO.Path.Combine(BepInEx.Paths.ConfigPath, Guid + ".cfg"), false)); } }
+    private ConfigFile? _config;
     public const string Guid = "justachae.fpanofusion";
     public const string Name = "Justachae's F-PANO Thermal Overlay";
-    public const string Version = "0.2.149";
+    public const string Version = "0.2.150";
     private const string Section = "F-PANO 热像轮廓";
     private const string Advanced = "F-PANO 热像轮廓 · 高级";
 
@@ -56,78 +60,78 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         Log = Logger;
         // ---- what to use: a few settings ----
         // the thermal channel works on its own whenever the F-PANO is worn and flipped down; this is for testing only
-        On = JustachaeSettings.Bind(this, Advanced, "调试：不戴 F-PANO 也开启", false,
+        On = JustachaeSettings.Bind(Config, Advanced, "调试：不戴 F-PANO 也开启", false,
             new ConfigDescription("测试用：打开后，不戴 F-PANO 也在全屏叠加热像。正常使用不用打开：戴上 F-PANO 并放下就会工作。", null, new ConfigurationManagerAttributes { IsAdvanced = true }));
-        Show = JustachaeSettings.Bind(this, Section, "显示内容", ShowOutline,
+        Show = JustachaeSettings.Bind(Config, Section, "显示内容", ShowOutline,
             new ConfigDescription("F-PANO 的四种模式（游戏里用 ← → 切换）：纯夜视：只有白磷夜视。轮廓：温差的边缘画成琥珀色的线。白热融合：整幅热像（热的亮）叠在夜视上。黑热融合：整幅热像（冷的亮，热的暗）叠在夜视上。",
                 new AcceptableValueList<string>(ShowI2, ShowOutline, ShowFusion, ShowBlackHot), new ConfigurationManagerAttributes { Order = 9 }));
-        GrassAmount = JustachaeSettings.Bind(this, Section, "草的轮廓强度", 2f,
+        GrassAmount = JustachaeSettings.Bind(Config, Section, "草的轮廓强度", 2f,
             new ConfigDescription("轮廓模式里，草比地面冷多少（°C）：草丛和草地边缘（路边、空地）的线由此而来。越大线越多越亮；0 是没有草的线（原版方法本来的样子）。",
                 new AcceptableValueRange<float>(0f, 5f), new ConfigurationManagerAttributes { Order = 8 }));
-        OutlineContrast = JustachaeSettings.Bind(this, Section, "轮廓对比度", 1f,
+        OutlineContrast = JustachaeSettings.Bind(Config, Section, "轮廓对比度", 1f,
             new ConfigDescription("轮廓模式里，一条边两侧至少差多少度才画线：1 是所有的线（原来的样子）；越低，温差小的线（草、地面、墙）越先消失，最低 0 时两侧要差 8°C 以上，大多只剩人。游戏里用 ALT + ↑/↓ 调：点一下微调，按住连续变化（从头到尾约 2.5 秒），调节时目镜热像框里靠右边显示 CONTRAST 竖条。", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { Order = 7 }));
-        ContrastUp = JustachaeSettings.Bind(this, Section, "轮廓对比度 +", new BepInEx.Configuration.KeyboardShortcut(KeyCode.UpArrow, KeyCode.LeftAlt),
+        ContrastUp = JustachaeSettings.Bind(Config, Section, "轮廓对比度 +", new BepInEx.Configuration.KeyboardShortcut(KeyCode.UpArrow, KeyCode.LeftAlt),
             new ConfigDescription("调高轮廓对比度（更多线）。", null, new ConfigurationManagerAttributes { Order = 7 }));
-        ContrastDown = JustachaeSettings.Bind(this, Section, "轮廓对比度 -", new BepInEx.Configuration.KeyboardShortcut(KeyCode.DownArrow, KeyCode.LeftAlt),
+        ContrastDown = JustachaeSettings.Bind(Config, Section, "轮廓对比度 -", new BepInEx.Configuration.KeyboardShortcut(KeyCode.DownArrow, KeyCode.LeftAlt),
             new ConfigDescription("调低轮廓对比度（温差小的线先消失）。", null, new ConfigurationManagerAttributes { Order = 7 }));
-        NextMode = JustachaeSettings.Bind(this, Section, "下一个模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.RightArrow),
+        NextMode = JustachaeSettings.Bind(Config, Section, "下一个模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.RightArrow),
             new ConfigDescription("切到下一个模式（纯夜视 → 轮廓 → 白热融合 → 黑热融合）。", null, new ConfigurationManagerAttributes { Order = 8 }));
-        PreviousMode = JustachaeSettings.Bind(this, Section, "上一个模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.LeftArrow),
+        PreviousMode = JustachaeSettings.Bind(Config, Section, "上一个模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.LeftArrow),
             new ConfigDescription("切到上一个模式。", null, new ConfigurationManagerAttributes { Order = 8 }));
-        GainUp = JustachaeSettings.Bind(this, Section, "夜视增益 +", new BepInEx.Configuration.KeyboardShortcut(KeyCode.UpArrow),
+        GainUp = JustachaeSettings.Bind(Config, Section, "夜视增益 +", new BepInEx.Configuration.KeyboardShortcut(KeyCode.UpArrow),
             new ConfigDescription("调高夜视管增益：点一下微调，按住连续变化（从 0 到满约 2.5 秒）。调节时目镜热像框里靠左边显示黄色的 I2 GAIN 竖条。", null, new ConfigurationManagerAttributes { Order = 8 }));
-        GainDown = JustachaeSettings.Bind(this, Section, "夜视增益 -", new BepInEx.Configuration.KeyboardShortcut(KeyCode.DownArrow),
+        GainDown = JustachaeSettings.Bind(Config, Section, "夜视增益 -", new BepInEx.Configuration.KeyboardShortcut(KeyCode.DownArrow),
             new ConfigDescription("调低夜视管增益：点一下微调，按住连续变化；调到 0 夜视画面全黑，只剩热像（轮廓模式下就只有轮廓）。", null, new ConfigurationManagerAttributes { Order = 8 }));
-        LeftLight = JustachaeSettings.Bind(this, "RAILINK 照明", "左侧照明切换模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.LeftArrow, KeyCode.LeftControl),
+        LeftLight = JustachaeSettings.Bind(Config, "RAILINK 照明", "左侧照明切换模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.LeftArrow, KeyCode.LeftControl),
             new ConfigDescription("切换 RAILINK 左侧（佩戴者的左边）前灯的模式。H 仍然开关全部头灯，Ctrl+H 只切换频闪灯的效果。", null, new ConfigurationManagerAttributes { Order = 2 }));
-        RightLight = JustachaeSettings.Bind(this, "RAILINK 照明", "右侧照明切换模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.RightArrow, KeyCode.LeftControl),
+        RightLight = JustachaeSettings.Bind(Config, "RAILINK 照明", "右侧照明切换模式", new BepInEx.Configuration.KeyboardShortcut(KeyCode.RightArrow, KeyCode.LeftControl),
             new ConfigDescription("切换 RAILINK 右侧前灯的模式。", null, new ConfigurationManagerAttributes { Order = 1 }));
-        I2Level = JustachaeSettings.Bind(this, Section, "夜视管增益", 1f,
+        I2Level = JustachaeSettings.Bind(Config, Section, "夜视管增益", 1f,
             new ConfigDescription("夜视管增益，0 到 1（游戏里按住 ↑ ↓ 调）。0 是关掉夜视画面，只看热像。", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { Order = 8 }));
-        Brightness = JustachaeSettings.Bind(this, Section, "轮廓亮度", 1f,
+        Brightness = JustachaeSettings.Bind(Config, Section, "轮廓亮度", 1f,
             new ConfigDescription("轮廓线有多亮。", new AcceptableValueRange<float>(0f, 4f), new ConfigurationManagerAttributes { Order = 8 }));
-        Amount = JustachaeSettings.Bind(this, Section, "轮廓多少", 1f,
+        Amount = JustachaeSettings.Bind(Config, Section, "轮廓多少", 1f,
             new ConfigDescription("画多少线：越大，越弱的边缘也画出来（更多细纹）；越小，只剩明显的轮廓。", new AcceptableValueRange<float>(0f, 1f), new ConfigurationManagerAttributes { Order = 7 }));
-        WhitePhosphor = JustachaeSettings.Bind(this, Section, "白磷夜视", true,
+        WhitePhosphor = JustachaeSettings.Bind(Config, Section, "白磷夜视", true,
             new ConfigDescription("夜视画面换成白磷管（蓝白色）。戴着游戏里的夜视仪并打开时，用那台夜视仪自己的画面。", null, new ConfigurationManagerAttributes { Order = 6 }));
-        TubeBrightness = JustachaeSettings.Bind(this, Section, "夜视亮度", 1f,
+        TubeBrightness = JustachaeSettings.Bind(Config, Section, "夜视亮度", 1f,
             new ConfigDescription("白磷夜视画面的亮度（管子的最大增益）。太暗调高，太亮调低。", new AcceptableValueRange<float>(0.25f, 4f), new ConfigurationManagerAttributes { Order = 5 }));
 
         // ---- tuning: kept to the defaults unless there is a reason (shown with Advanced settings ticked) ----
         var advanced = new ConfigurationManagerAttributes { IsAdvanced = true };
-        LineWidth = JustachaeSettings.Bind(this, Advanced, "线宽（像素）", 1.5f,
+        LineWidth = JustachaeSettings.Bind(Config, Advanced, "线宽（像素）", 1.5f,
             new ConfigDescription("轮廓线的半宽，屏幕像素。", new AcceptableValueRange<float>(0.5f, 4f), advanced));
-        Softness = JustachaeSettings.Bind(this, Advanced, "边缘过渡", 0.4f,
+        Softness = JustachaeSettings.Bind(Config, Advanced, "边缘过渡", 0.4f,
             new ConfigDescription("线从阈值到满亮度的过渡宽度（以场景温差为单位）。越大，弱边缘越淡、越渐变。", new AcceptableValueRange<float>(0.01f, 3f), advanced));
-        HeatEdges = JustachaeSettings.Bind(this, Advanced, "热源轮廓强度", 1f,
+        HeatEdges = JustachaeSettings.Bind(Config, Advanced, "热源轮廓强度", 1f,
             new ConfigDescription("由温差得到的轮廓有多强。0 是不画。", new AcceptableValueRange<float>(0f, 3f), advanced));
-        GeometryEdges = JustachaeSettings.Bind(this, Advanced, "几何轮廓强度", 0f,
+        GeometryEdges = JustachaeSettings.Bind(Config, Advanced, "几何轮廓强度", 0f,
             new ConfigDescription("由深度和表面朝向得到的外形轮廓有多强。0 是不画。", new AcceptableValueRange<float>(0f, 3f), advanced));
-        Glow = JustachaeSettings.Bind(this, Advanced, "光晕", 0.6f,
+        Glow = JustachaeSettings.Bind(Config, Advanced, "光晕", 0.6f,
             new ConfigDescription("线条周围光晕的强度。", new AcceptableValueRange<float>(0f, 3f), advanced));
-        RenderScale = JustachaeSettings.Bind(this, Advanced, "热像渲染倍数", 1,
+        RenderScale = JustachaeSettings.Bind(Config, Advanced, "热像渲染倍数", 1,
             new ConfigDescription("按传感器分辨率的几倍处理。1（默认）像真传感器，细碎的叶子平均成一团，线少而稳；2 细节多、线碎。", new AcceptableValueRange<int>(1, 2), advanced));
-        Smoothing = JustachaeSettings.Bind(this, Advanced, "镜头模糊（像素）", 1f,
+        Smoothing = JustachaeSettings.Bind(Config, Advanced, "镜头模糊（像素）", 1f,
             new ConfigDescription("热像镜头的衍射模糊。越大只剩大的温差轮廓。", new AcceptableValueRange<float>(0f, 6f), advanced));
-        AirTemperature = JustachaeSettings.Bind(this, Advanced, "气温（°C）", 15f,
+        AirTemperature = JustachaeSettings.Bind(Config, Advanced, "气温（°C）", 15f,
             new ConfigDescription("热像的基准温度。", new AcceptableValueRange<float>(-30f, 45f), advanced));
-        ThermalField = JustachaeSettings.Bind(this, Advanced, "热像视场（相对夜视管）", 1f,
+        ThermalField = JustachaeSettings.Bind(Config, Advanced, "热像视场（相对夜视管）", 1f,
             new ConfigDescription("热像画面是夜视管圆形视野里的一个 4:3 矩形：1 是真机的比例：宽为夜视管视野直径的 0.68、高 0.52。矩形外只有夜视画面。0 是铺满全屏。", new AcceptableValueRange<float>(0f, 1.5f), advanced));
-        Latency = JustachaeSettings.Bind(this, Advanced, "热像延迟（毫秒）", 0f,
+        Latency = JustachaeSettings.Bind(Config, Advanced, "热像延迟（毫秒）", 0f,
             new ConfigDescription("非制冷热像探测器加数字处理和显示的延迟：转头时轮廓比夜视画面慢这么多。0 是不延迟。", new AcceptableValueRange<float>(0f, 60f), advanced));
-        MinSpread = JustachaeSettings.Bind(this, Advanced, "热像增益上限（°C）", 3f,
+        MinSpread = JustachaeSettings.Bind(Config, Advanced, "热像增益上限（°C）", 3f,
             new ConfigDescription("热像增益的上限：整个画面温差小于这个值时（比如夜里），不会再把细小温差放大成满屏的线。", new AcceptableValueRange<float>(0.3f, 20f), advanced));
-        BodyHeat = JustachaeSettings.Bind(this, Advanced, "人体发热", 1f,
+        BodyHeat = JustachaeSettings.Bind(Config, Advanced, "人体发热", 1f,
             new ConfigDescription("人（玩家、敌人，连同身上的装备）比环境热，在热像里最醒目。1 是衣物表面约 28°C，0 是不发热。", new AcceptableValueRange<float>(0f, 1.5f), advanced));
-        ShapeNeedsHeat = JustachaeSettings.Bind(this, Advanced, "外形轮廓需温差", 1f,
+        ShapeNeedsHeat = JustachaeSettings.Bind(Config, Advanced, "外形轮廓需温差", 1f,
             new ConfigDescription("像真热像：物体的外形只在两侧有温差的地方出线（树冠对天空、人对环境），叶子对叶子这种温度一样的地方不出线。0 是外形全画。", new AcceptableValueRange<float>(0f, 1f), advanced));
-        Washout = JustachaeSettings.Bind(this, Advanced, "亮处淡出", 1f,
+        Washout = JustachaeSettings.Bind(Config, Advanced, "亮处淡出", 1f,
             new ConfigDescription("热像轮廓和夜视画面是两束光相加：被灯照亮、夜视画面接近发白的地方，轮廓融进亮背景里看不出来，暗处的轮廓才醒目（像实物视频里那样）。0 是不淡出。", new AcceptableValueRange<float>(0f, 1f), advanced));
-        Declutter = JustachaeSettings.Bind(this, Advanced, "去杂乱", 0f,
+        Declutter = JustachaeSettings.Bind(Config, Advanced, "去杂乱", 0f,
             new ConfigDescription("线密集的地方（树冠）压暗。0 是不压。", new AcceptableValueRange<float>(0f, 1f), advanced));
-        LocalContrast = JustachaeSettings.Bind(this, Advanced, "局部对比", 0.35f,
+        LocalContrast = JustachaeSettings.Bind(Config, Advanced, "局部对比", 0.35f,
             new ConfigDescription("按周围的温差定边缘强弱（小温差在大温差旁也显出来）。0 是按全画面。", new AcceptableValueRange<float>(0f, 1f), advanced));
-        I2Noise = JustachaeSettings.Bind(this, Advanced, "夜视噪点", 0f,
+        I2Noise = JustachaeSettings.Bind(Config, Advanced, "夜视噪点", 0f,
             new ConfigDescription("白磷夜视的散粒噪声。0 是没有。", new AcceptableValueRange<float>(0f, 3f), advanced));
         Camera.onPreRender += EnvgFusion.OnPreRender;
         Camera.onPostRender += EnvgFusion.OnPostRender;
@@ -163,7 +167,7 @@ public sealed class EnvgFusionPlugin : BaseUnityPlugin
         MethodInfo? nvPreCull = AccessTools.Method(typeof(BSG.CameraEffects.NightVision), "OnPreCull");
         if (nvPreCull != null)
             harmony.Patch(nvPreCull, postfix: new HarmonyMethod(typeof(EnvgFusion), nameof(EnvgFusion.AfterNightVisionPreCull)));
-        Log.LogInfo(Name + " " + Version + " loaded");
+        Log.LogInfo("F-PANO ready");
     }
 
     private void Update()
