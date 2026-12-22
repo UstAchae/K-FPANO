@@ -22,8 +22,10 @@ internal static class JustachaeSettings
     {
         PluginInfo host;
         ConfigFile shared = Chainloader.PluginInfos.TryGetValue(HostGuid, out host) && host.Instance != null ? host.Instance.Config : null;
+        string sharedSection = Label.Length > 0 ? Label + " · " + section : section;
+        description = Lang.Shown(description, shared == null ? section : sharedSection, key);   // in the game's language
         return shared == null ? plugin.Config.Bind(section, key, defaultValue, description)
-            : BindInto(shared, plugin.Config, Label.Length > 0 ? Label + " · " + section : section, section, key, defaultValue, description);
+            : BindInto(shared, plugin.Config, sharedSection, section, key, defaultValue, description);
     }
 
     internal static ConfigEntry<T> BindInto<T>(ConfigFile shared, ConfigFile own, string sharedSection, string section, string key, T defaultValue, ConfigDescription description)

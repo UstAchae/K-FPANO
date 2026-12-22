@@ -140,12 +140,12 @@ internal static class FpanoLights
                 if (c?.LightMod?.Item?.CurrentAddress?.Container?.ParentItem is Item parent && FpanoRailink.IsRails(parent))
                 {
                     onRails = true;
-                    _shown.Add((c.LightMod.IsActive ? "开" : "关"));
+                    _shown.Add(Lang.T(c.LightMod.IsActive ? "开" : "关"));
                     break;
                 }
             if (!onRails)
                 return;
-            _shown[0] = "RAILINK 照明：" + _shown[0];
+            _shown[0] = Lang.T("RAILINK 照明：") + _shown[0];
             Show(__instance);
         }
         catch (System.Exception e)
@@ -166,18 +166,18 @@ internal static class FpanoLights
         string kind = KindOf(item), line;
         switch (kind)
         {
-            case "hl2a": line = "HL2-A：" + Pick(mode, "红外 弱", "红外 强", "白光 弱", "白光 强"); break;
-            case "mpls": line = "MPLS：" + Pick(mode, "红光", "白光"); break;
-            case "strobe": line = "HEL-STAR 频闪：" + Pick(mode, "红外 弱", "红外 强", "可见光 弱", "可见光 强"); break;
-            default: line = item.LocalizedShortName() + "：模式 " + (mode + 1); break;
+            case "hl2a": line = "HL2-A" + Lang.Colon + Pick(mode, "红外 弱", "红外 强", "白光 弱", "白光 强"); break;
+            case "mpls": line = "MPLS" + Lang.Colon + Pick(mode, "红光", "白光"); break;
+            case "strobe": line = Lang.T("HEL-STAR 频闪：") + Pick(mode, "红外 弱", "红外 强", "可见光 弱", "可见光 强"); break;
+            default: line = item.LocalizedShortName() + Lang.T("：模式 ") + (mode + 1); break;
         }
         if (withState && !c.LightMod.IsActive)
-            line += "（关）";
+            line += Lang.T("（关）");
         if (!_shown.Contains(line))
             _shown.Add(line);
     }
 
-    private static string Pick(int mode, params string[] names) => mode >= 0 && mode < names.Length ? names[mode] : "模式 " + (mode + 1);
+    private static string Pick(int mode, params string[] names) => mode >= 0 && mode < names.Length ? Lang.T(names[mode]) : Lang.T("模式 ") + (mode + 1);
 
     // the RAILINK light's kind by its template (server/db/items.json): HL2-A ...41/42, MPLS ...51/52, HEL-STAR ...61/62
     private static string KindOf(Item item)
