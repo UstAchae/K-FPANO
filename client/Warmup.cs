@@ -42,11 +42,19 @@ internal static class Warmup
 
     // each of the first frames after the flip: its length, the textures made in it, and what it was
     // (w waiting for the eyepieces, m making, r ready); kept in arrays, written out only in the report
-    private const int Traced = 48;
+    private const int Traced = 160;
     private static readonly float[] _traceMs = new float[Traced];
     private static readonly int[] _traceMade = new int[Traced];
     private static readonly char[] _traceState = new char[Traced];
+    private static readonly char[] _traceMark = new char[Traced];
     private static int TraceAt => Time.frameCount - _flipFrame;
+
+    // something worth seeing in the trace this frame (D: our DLSS made, S: the thermal picture first run, unseen)
+    internal static void Mark(char what)
+    {
+        if (!_reported && TraceAt >= 0 && TraceAt < Traced)
+            _traceMark[TraceAt] = what;
+    }
 
     // before a texture is made: within this frame's budget, else (while budgeted) NotYet
     internal static void Making(int width, int height, int bytesPerPixel, string name)
@@ -138,6 +146,7 @@ internal static class Warmup
             if (_shownSince < 0f)
             {
                 _shownSince = Time.unscaledTime;
+                Mark('S');
                 if (_readyAfter < 0f && !_reported)
                     _readyAfter = Time.unscaledTime - _flipAt;
             }
@@ -165,6 +174,7 @@ internal static class Warmup
                 _traceMs[i] = 0f;
                 _traceMade[i] = 0;
                 _traceState[i] = '-';
+                _traceMark[i] = ' ';
             }
         }
         _wasActive = active;
@@ -187,8 +197,27 @@ internal static class Warmup
             + _waited + " frames waited for the eyepieces; thermal shown " + (_readyAfter >= 0f ? _readyAfter.ToString("F2") + " s" : "not yet") + " after it; "
             + "the slowest frame in the " + ReportAfter.ToString("F0") + " s after it " + (_worstDelta * 1000f).ToString("F1") + " ms (frame " + _worstFrame + ", at " + _worstAt.ToString("F2") + " s)");
         var frames = new System.Text.StringBuilder(who + " flip-down, frame by frame (ms, textures made, w waiting / m making / r ready):");
-        for (int i = 0; i < Traced; i++)
-            frames.Append(' ').Append(i).Append(':').Append(_traceMs[i].ToString("F0")).Append(_traceMade[i] > 0 ? "+" + _traceMade[i] : "").Append(_traceState[i]);
+        // (the frames spent waiting written as one span, with their slowest)
+        int w0 = -1;
+        float wMax = 0f;
+        for (int i = 0; i <= Traced; i++)
+        {
+            bool plain = i < Traced && _traceState[i] == 'w' && _traceMade[i] == 0 && _traceMark[i] == ' ';
+            if (plain)
+            {
+                if (w0 < 0) { w0 = i; wMax = 0f; }
+                wMax = Mathf.Max(wMax, _traceMs[i]);
+                continue;
+            }
+            if (w0 >= 0)
+            {
+                frames.Append(' ').Append(w0).Append('-').Append(i - 1).Append(":w<=").Append(wMax.ToString("F0"));
+                w0 = -1;
+            }
+            if (i < Traced)
+                frames.Append(' ').Append(i).Append(':').Append(_traceMs[i].ToString("F0")).Append(_traceMade[i] > 0 ? "+" + _traceMade[i] : "").Append(_traceState[i])
+                    .Append(_traceMark[i] != ' ' ? _traceMark[i].ToString() : "");
+        }
         EnvgFusionPlugin.Log?.LogInfo(frames.ToString());
     }
 }

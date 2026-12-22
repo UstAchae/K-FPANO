@@ -54,6 +54,7 @@ internal static class EnvgUpscaler
         if (ReferenceEquals(__instance, _dlss))
         {
             _oursMade = now;
+            Warmup.Mark('D');
             return;
         }
         _othersMade = now;
